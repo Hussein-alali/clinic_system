@@ -3072,6 +3072,97 @@ function finSessionsInRange(from, to, provider, patientById) {
     return true;
   });
 }
+// Columns for the per-session detail table — shared by the daily, monthly and
+// yearly reports so all three show identical financial data.
+function finSessionColumns() {
+  return [
+    { key: "date", label: "التاريخ", type: "date", width: 12 },
+    { key: "patient", label: "المريض", type: "text", width: 18 },
+    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 16 },
+    { key: "session", label: "رقم الجلسة", type: "number", width: 9, render: r => r.session ? `جلسة ${r.session}` : "—" },
+    { key: "package", label: "الباقة", type: "text", width: 14 },
+    { key: "amount", label: "مبلغ الباقة", type: "currency", total: true, width: 12 },
+    { key: "paid", label: "المدفوع", type: "currency", total: true, width: 12 },
+    { key: "outstanding", label: "المتبقي", type: "currency", total: true, width: 12 },
+    { key: "method", label: "طريقة الدفع", type: "text", width: 12 },
+  ];
+}
+// Build the per-session detail rows (date, patient, provider, session #,
+// package amount / paid / due, payment method) for a date range. Shared by
+// all three financial tabs.
+function finSessionRows(from, to, provider, patientById, subByPatient, methodByPatient) {
+  return finSessionsInRange(from, to, provider, patientById).map(s => {
+    const p = patientById[s.patient_id] || {};
+    const sub = subByPatient[s.patient_id] || {};
+    const amount = Number(sub.price) || 0;
+    const paid = Number(sub.paid) || 0;
+    return {
+      id: s.id || s.session_id,
+      date: String(s.date || s.created_at || "").slice(0, 10),
+      patient: s.patient || p.name || "—",
+      provider: finProviderOf(s, patientById),
+      session: s.session ?? s.session_number ?? 0,
+      package: sub.package_name || "—",
+      amount, paid, outstanding: Math.max(0, amount - paid),
+      method: methodByPatient[s.patient_id] || "—",
+    };
+  }).sort((a, b) =>
+    String(b.date).localeCompare(String(a.date)) || (Number(b.session) || 0) - (Number(a.session) || 0)
+  );
+}
+// Columns for the expenses table — date / item / method / by / amount.
+function finExpenseColumns() {
+  return [
+    { key: "date", label: "التاريخ", type: "date", width: 12 },
+    { key: "item", label: "الشيء المشترى / الالتزام", type: "text", width: 30 },
+    { key: "method", label: "طريقة الدفع", type: "text", width: 14 },
+    { key: "by", label: "بواسطة", type: "text", width: 16 },
+    { key: "amount", label: "المبلغ", type: "currency", total: true, width: 14 },
+  ];
+}
+// Expense rows recorded in [from,to], newest first.
+function finExpenseRows(from, to) {
+  return (DATA.expenses || [])
+    .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
+    .map(e => ({
+      id: e.id || e.expense_id,
+      date: String(e.date || e.created_at || "").slice(0, 10),
+      item: e.item || "—",
+      method: e.method || "—",
+      by: e.created_by_name || "—",
+      amount: Number(e.amount) || 0,
+    }))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+// Shared card: the period's expenses as a proper table (date / item / method /
+// by / amount) with an Excel export button. Used by all three report tabs.
+function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
+  const [page, setPage] = React.useState(1);
+  React.useEffect(() => { setPage(1); }, [from, to]);
+  const rows = React.useMemo(() => finExpenseRows(from, to), [from, to, DATA.expenses]);
+  const columns = finExpenseColumns();
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  function doExport() {
+    const ok = exportReportExcel({
+      filename: `${fileBase}-مصروفات.xlsx`, sheetName: "المصروفات",
+      title: `${titleAr} — المصروفات`, filters: filterSummary || [], columns, rows,
+    });
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} مصروفًا إلى Excel`, "success");
+  }
+  return (
+    <div className="card card-pad" style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+        <div className="h2">المصروفات / المدفوعات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· إجمالي {finFmtK(total)}</span></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="badge b-amber">{rows.length}</span>
+          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+        </div>
+      </div>
+      <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty="لا مصروفات مسجّلة في هذه الفترة." />
+    </div>
+  );
+}
 // Per-provider session counts for a set of sessions → sorted rows.
 function finSessionsByProvider(sessions, patientById) {
   const counts = {};
@@ -3235,45 +3326,16 @@ function DailyFinancialReport() {
     [day, provider, patientById, DATA.sessions]
   );
 
-  const rows = React.useMemo(() => daySessions.map(s => {
-    const p = patientById[s.patient_id] || {};
-    const sub = subByPatient[s.patient_id] || {};
-    const amount = Number(sub.price) || 0;
-    const paid = Number(sub.paid) || 0;
-    return {
-      id: s.id || s.session_id,
-      date: String(s.date || s.created_at || "").slice(0, 10),
-      patient: s.patient || p.name || "—",
-      provider: finProviderOf(s, patientById),
-      session: s.session ?? s.session_number ?? 0,
-      package: sub.package_name || "—",
-      amount, paid, outstanding: Math.max(0, amount - paid),
-      method: methodByPatient[s.patient_id] || "—",
-    };
-  }).sort((a, b) => (Number(b.session) || 0) - (Number(a.session) || 0)),
-  [daySessions, patientById, subByPatient, methodByPatient]);
+  const rows = React.useMemo(
+    () => finSessionRows(day, day, provider, patientById, subByPatient, methodByPatient),
+    [day, provider, patientById, subByPatient, methodByPatient, DATA.sessions]
+  );
 
   const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.paymentHistory, DATA.payments]);
   const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
-  const dayExpenses = React.useMemo(
-    () => (DATA.expenses || [])
-      .filter(e => reportInRange(e.date || e.created_at, day, day) && e.status !== "deleted")
-      .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""))),
-    [day, DATA.expenses]
-  );
   const byProvider = React.useMemo(() => finSessionsByProvider(daySessions, patientById), [daySessions, patientById]);
 
-  const columns = [
-    { key: "date", label: "التاريخ", type: "date", width: 12 },
-    { key: "patient", label: "المريض", type: "text", width: 18 },
-    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 16 },
-    { key: "session", label: "رقم الجلسة", type: "number", width: 9, render: r => r.session ? `جلسة ${r.session}` : "—" },
-    { key: "package", label: "الباقة", type: "text", width: 14 },
-    { key: "amount", label: "مبلغ الباقة", type: "currency", total: true, width: 12 },
-    { key: "paid", label: "المدفوع", type: "currency", total: true, width: 12 },
-    { key: "outstanding", label: "المتبقي", type: "currency", total: true, width: 12 },
-    { key: "method", label: "طريقة الدفع", type: "text", width: 12 },
-  ];
+  const columns = finSessionColumns();
 
   function doExport() {
     const ok = exportReportExcel({
@@ -3326,31 +3388,11 @@ function DailyFinancialReport() {
         <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty="لا جلسات في هذا اليوم ضمن عوامل التصفية." />
       </div>
 
-      <div className="card card-pad">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-          <div className="h2">مصروفات / مدفوعات اليوم</div>
-          <span className="badge b-amber">{dayExpenses.length}</span>
-        </div>
-        {dayExpenses.length === 0 ? (
-          <div className="muted" style={{ fontSize: 13, padding: "20px 0", textAlign: "center" }}>لا مصروفات مسجّلة في هذا اليوم.</div>
-        ) : (
-          <div className="tbl-scroll">
-            <table className="tbl">
-              <thead><tr><th>الشيء المشترى / الالتزام</th><th>طريقة الدفع</th><th>بواسطة</th><th style={{ textAlign: "start" }}>المبلغ</th></tr></thead>
-              <tbody>
-                {dayExpenses.map(e => (
-                  <tr key={e.id || e.expense_id}>
-                    <td>{e.item || "—"}</td>
-                    <td>{e.method || "—"}</td>
-                    <td style={{ fontSize: 12.5 }}>{e.created_by_name || "—"}</td>
-                    <td className="mono tnum">EGP {(Number(e.amount) || 0).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <ExpensesReportCard
+        from={day} to={day}
+        fileBase={`تقرير-يومي-${day}`} titleAr={`التقرير اليومي — ${day}`}
+        filterSummary={[{ label: "اليوم", value: day }]}
+      />
     </div>
   );
 }
@@ -3372,12 +3414,29 @@ function finYearOptions() {
 // per-provider session-count table with Excel export.
 function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fileBase, titleAr, filterSummary }) {
   const [page, setPage] = React.useState(1);
-  React.useEffect(() => { setPage(1); }, [from, to, provider]);
+  const [sPage, setSPage] = React.useState(1);
+  React.useEffect(() => { setPage(1); setSPage(1); }, [from, to, provider]);
+
+  const subByPatient    = React.useMemo(finSubByPatient, [DATA.subscriptions]);
+  const methodByPatient = React.useMemo(finMethodByPatient, [DATA.payments]);
 
   const sessions   = finSessionsInRange(from, to, provider, patientById);
   const income     = finIncomeInRange(from, to);
   const expenses   = finExpensesInRange(from, to);
   const byProvider = finSessionsByProvider(finSessionsInRange(from, to, "all", patientById), patientById);
+
+  const sessionRows    = React.useMemo(
+    () => finSessionRows(from, to, provider, patientById, subByPatient, methodByPatient),
+    [from, to, provider, patientById, subByPatient, methodByPatient, DATA.sessions]
+  );
+  const sessionColumns = finSessionColumns();
+  function doExportSessions() {
+    const ok = exportReportExcel({
+      filename: `${fileBase}-جلسات.xlsx`, sheetName: "تفاصيل الجلسات",
+      title: `${titleAr} — تفاصيل الجلسات`, filters: filterSummary, columns: sessionColumns, rows: sessionRows,
+    });
+    if (ok && window.showToast) window.showToast(`تم تصدير ${sessionRows.length} صفًا إلى Excel`, "success");
+  }
 
   let monthly = null;
   if (perMonth) {
@@ -3426,6 +3485,16 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
         </div>
         <ReportTable columns={columns} rows={byProvider} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
       </div>
+
+      <div className="card card-pad" style={{ marginTop: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+          <div className="h2">تفاصيل الجلسات</div>
+          <button className="btn btn-blue" onClick={doExportSessions} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+        </div>
+        <ReportTable columns={sessionColumns} rows={sessionRows} page={sPage} setPage={setSPage} empty="لا جلسات ضمن الفترة المحددة." />
+      </div>
+
+      <ExpensesReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
     </div>
   );
 }

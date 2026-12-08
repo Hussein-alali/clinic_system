@@ -73,9 +73,6 @@ function ConcurrentSessions(){
   const [picker, setPicker] = React.useState(false);
   const [starting, setStarting] = React.useState(null); // patient_id being loaded
   const [pickerQ, setPickerQ] = React.useState("");     // patient search in the picker
-  const [subOpen, setSubOpen] = React.useState(false);  // نيابة (substitute) modal
-  const me = window.ME || {};
-  const canSubstitute = me.scope === "all" || me.scope === "reception"; // admin/reception only
 
   // Rebuild cards for DB rows that are in progress but not on screen —
   // this is what makes running sessions survive navigation/refresh.
@@ -308,9 +305,6 @@ function ConcurrentSessions(){
           <div style={{fontSize:13.5,fontWeight:600}}>{sessions.length} جلسات نشطة في نفس الوقت</div>
           <div className="muted" style={{fontSize:12}}>{runningCount} مؤقّت يعمل الآن بالتوازي · كل جلسة تُحمَّل تلقائيًا من خطة علاج المريض.</div>
         </div>
-        {canSubstitute && (
-          <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
-        )}
         <button className="btn btn-blue" onClick={()=>setPicker(true)}><I.Plus size={14}/> بدء جلسة</button>
       </div>
 
@@ -450,8 +444,6 @@ function ConcurrentSessions(){
           )}
         </div>
       </Modal>
-
-      {subOpen && <SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </div>
   );
 }
