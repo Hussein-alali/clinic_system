@@ -154,9 +154,9 @@ function ApptRow({ a, right }){
 // ════════════════════════════════════════════════════════════════
 // RECEPTIONIST — front desk: today's flow, check-ins, daily cash
 // ════════════════════════════════════════════════════════════════
-// Clinic payment / expense methods — shared across the expense modal and
-// the financial reports.
-const PAYMENT_METHODS = ["كاش","فيزا","فودافون كاش","انستاباي"];
+// Clinic payment / expense methods — shared across the expense modal, the
+// registration payment step, and the financial reports.
+const PAYMENT_METHODS = ["كاش","فودافون كاش","انستاباي","تحويل بنكي","فيزا"];
 window.PAYMENT_METHODS = PAYMENT_METHODS;
 
 // ════════════════════════════════════════════════════════════════
@@ -223,6 +223,7 @@ function ReceptionDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
   const [expenseOpen, setExpenseOpen] = React.useState(false);
+  const [subOpen, setSubOpen] = React.useState(false);
   const appts   = DATA.appts;
   const booked  = appts.filter(a=>a.status!=="متاح");
   const free    = appts.filter(a=>a.status==="متاح");
@@ -248,6 +249,7 @@ function ReceptionDashboard({ go, user }){
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("patients")}><I.Plus size={14}/> مريض جديد</button>
           <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
+          <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> حجز موعد</button>
         </>}
@@ -321,6 +323,7 @@ function ReceptionDashboard({ go, user }){
         />
       )}
       {expenseOpen && <ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
+      {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );
 }
@@ -332,6 +335,7 @@ function ReceptionDashboard({ go, user }){
 function DoctorDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
   const [expenseOpen, setExpenseOpen] = React.useState(false);
+  const [subOpen, setSubOpen] = React.useState(false);
   const myPatients = scopePatients(DATA.patients);
   const myAppts    = scopeAppts(DATA.appts).filter(a=>a.status!=="متاح");
   const active     = myPatients.filter(p=>p.status==="نشط");
@@ -353,6 +357,7 @@ function DoctorDashboard({ go, user }){
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("treatments")}><I.Clipboard size={14}/> التشخيص</button>
           <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
+          <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-blue" onClick={()=>go("patients")}><I.Users size={14}/> مرضاي</button>
         </>}
       />
@@ -408,6 +413,7 @@ function DoctorDashboard({ go, user }){
         </div>
       </div>
       {expenseOpen && <ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
+      {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );
 }

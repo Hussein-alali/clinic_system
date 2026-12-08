@@ -121,6 +121,7 @@ function Dashboard({ go }) {
     try { localStorage.setItem(LS_RANGE, r); } catch {}
   }, []);
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
+  const [subOpen, setSubOpen] = React.useState(false);
 
   const patients = DATA.patients, appts = DATA.appts, payments = DATA.payments;
   const today = new Date().toISOString().slice(0,10);
@@ -272,6 +273,7 @@ function Dashboard({ go }) {
             ))}
           </div>
           <button className="btn btn-secondary" onClick={handleExportCsv}><I.Download size={14}/> تصدير</button>
+          <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> موعد جديد</button>
         </div>
@@ -448,6 +450,7 @@ function Dashboard({ go }) {
           onDone={()=>setQuickPayOpen(false)}
         />
       )}
+      {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );
 }
@@ -2124,7 +2127,7 @@ function PatientInvoices({ p }) {
 // ── PatientAdd — multi-step wizard ────────────────────────────
 function PatientAdd({ onCancel, onSave }) {
   const [step, setStep] = React.useState(0);
-  const steps = ["شخصي", "طبي", "المرفقات", "مراجعة"];
+  const steps = ["شخصي", "طبي", "المرفقات", "الدفع", "مراجعة"];
   // Controlled state so the review step and the persist call actually
   // see what the user typed. Previously every input was uncontrolled and
   // "إنشاء مريض" saved a hardcoded seed row.
@@ -2134,6 +2137,7 @@ function PatientAdd({ onCancel, onSave }) {
     name: "", phone: "", email: "", age: "", gender: "Female",
     occupation: "", marital: "أعزب", address: "",
     source: "", package_id: "",
+    pay_amount: "", pay_method: "", pay_full: false,
     diagnosis: "", complaint: "", chronic: "", surgeries: "",
     allergies: "", meds: "", smoking: "أبدًا", activity: "متوسط",
   });
@@ -2185,6 +2189,12 @@ function PatientAdd({ onCancel, onSave }) {
         ? (DATA.packages || []).find(p => (p.id) === form.package_id)
         : null;
       if (pkg && window.KineticData) {
+        const price = Number(pkg.price) || 0;
+        // Amount collected now: the full price if "دفع كامل", else the
+        // entered partial amount (clamped to the price).
+        const paid = form.pay_full ? price : Math.min(price, Math.max(0, Number(form.pay_amount) || 0));
+        const method = form.pay_method || "";
+        const nowIso = new Date().toISOString();
         try {
           await window.KineticData.upsert("subscriptions", {
             subscription_id: "SUB-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
@@ -2193,12 +2203,38 @@ function PatientAdd({ onCancel, onSave }) {
             package_name: pkg.name,
             total_sessions: Number(pkg.sessions) || 0,
             used_sessions: 0,
-            price: Number(pkg.price) || 0,
-            paid: 0,
-            status: "active",
+            price,
+            paid,
+            status: paid >= price && price > 0 ? "paid" : "active",
             created_at: form.created_at,
           });
-        } catch (e) { console.warn("create subscription failed", e); }
+          // Invoice carries the package amount + payment method (the reports
+          // read the method from here).
+          await window.KineticData.upsert("payments", {
+            invoice_id: "INV-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+            patient_id: form.patient_id,
+            amount: price,
+            paid,
+            payment_method: method || null,
+            status: paid >= price && price > 0 ? "مدفوع" : (paid > 0 ? "جزئي" : "معلّق"),
+            created_at: nowIso,
+          });
+          // Actual money movement → feeds "إجمالي الواردات" in the reports.
+          if (paid > 0) {
+            const me = window.ME || {};
+            await window.KineticData.upsert("paymentHistory", {
+              payment_id: "PMT-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+              patient_id: form.patient_id,
+              cashier_id: me.auth_uid || me.id || null,
+              cashier_name: me.name || me.email || "—",
+              amount: paid,
+              method: method || null,
+              notes: `دفعة تسجيل — ${pkg.name}`,
+              status: "completed",
+              created_at: nowIso,
+            });
+          }
+        } catch (e) { console.warn("create subscription/payment failed", e); }
       }
 
       if (window.showToast) window.showToast("تم إنشاء المريض", "success");
@@ -2244,7 +2280,8 @@ function PatientAdd({ onCancel, onSave }) {
         {step===0 && <FormPersonal form={form} setField={setField}/>}
         {step===1 && <FormMedical form={form} setField={setField}/>}
         {step===2 && <FormUploads/>}
-        {step===3 && <FormReview form={form}/>}
+        {step===3 && <FormPayment form={form} setField={setField}/>}
+        {step===4 && <FormReview form={form}/>}
       </div>
 
       <div style={{display:"flex",justifyContent:"space-between",maxWidth:840,flexWrap:"wrap",gap:10}}>
@@ -2371,6 +2408,64 @@ function FormUploads() {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+function FormPayment({ form, setField }) {
+  const methods = window.PAYMENT_METHODS || ["كاش","فودافون كاش","انستاباي","تحويل بنكي","فيزا"];
+  const pkg = form.package_id ? (DATA.packages || []).find(p => p.id === form.package_id) : null;
+  const price = pkg ? (Number(pkg.price) || 0) : 0;
+  const paid = form.pay_full ? price : Math.min(price, Math.max(0, Number(form.pay_amount) || 0));
+  const remaining = Math.max(0, price - paid);
+
+  if (!pkg) {
+    return (
+      <div>
+        <div className="h3" style={{marginBottom:14}}>الدفع</div>
+        <div className="muted" style={{fontSize:13}}>لم يتم اختيار باقة في خطوة البيانات الشخصية — لا توجد عملية دفع. يمكنك المتابعة أو الرجوع لاختيار باقة.</div>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <div className="h3" style={{marginBottom:14}}>الدفع</div>
+      <div style={{padding:16,background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:12,marginBottom:16,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+        <div><div style={{fontWeight:600,fontSize:14}}>{pkg.name}</div><div className="muted" style={{fontSize:12}}>{pkg.sessions} جلسة</div></div>
+        <div className="mono" style={{fontSize:22,fontWeight:600}}>EGP {price.toLocaleString()}</div>
+      </div>
+
+      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14,marginBottom:4}}>
+        <Field label="المبلغ المدفوع (ج.م)">
+          <input className="input" type="number" min="0" max={price} placeholder="0"
+            value={form.pay_full ? String(price) : form.pay_amount}
+            disabled={form.pay_full}
+            onChange={e=>setField("pay_amount", e.target.value)}/>
+        </Field>
+        <Field label="دفع كامل">
+          <button type="button" className={"btn " + (form.pay_full?"btn-primary":"btn-secondary")} style={{width:"100%",justifyContent:"center"}}
+            onClick={()=>{ const next=!form.pay_full; setField("pay_full", next); if (next) setField("pay_amount", String(price)); }}>
+            <I.Check size={13}/> {form.pay_full ? "تم تحديد: دفع كامل" : "تم دفع المبلغ كامل"}
+          </button>
+        </Field>
+      </div>
+
+      <div style={{display:"flex",gap:18,marginBottom:16,fontSize:13}}>
+        <div><span className="muted">المدفوع: </span><span className="mono" style={{fontWeight:600,color:"var(--green)"}}>EGP {paid.toLocaleString()}</span></div>
+        <div><span className="muted">المتبقي: </span><span className="mono" style={{fontWeight:600,color: remaining>0?"var(--red)":"var(--ink-500)"}}>EGP {remaining.toLocaleString()}</span></div>
+      </div>
+
+      <div className="label" style={{marginBottom:8}}>طريقة الدفع</div>
+      <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+        {methods.map(m=>(
+          <button key={m} type="button"
+            onClick={()=>setField("pay_method", form.pay_method===m ? "" : m)}
+            className={"btn " + (form.pay_method===m ? "btn-primary" : "btn-secondary")}
+            style={{padding:"8px 16px"}}>
+            {form.pay_method===m && <I.Check size={12}/>} {m}
+          </button>
+        ))}
+      </div>
+      {paid>0 && !form.pay_method && <div style={{fontSize:11.5,color:"var(--amber)",marginTop:8}}>اختر طريقة الدفع.</div>}
     </div>
   );
 }
