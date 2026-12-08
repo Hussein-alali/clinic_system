@@ -476,6 +476,25 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
     : null;
   const remaining = s.total ? Math.max(0, s.total - s.num) : null;
 
+  // Plan editing (during a session) + its revision history. Editing the plan
+  // snapshots the previous version server-side, so nothing is ever lost.
+  const [planEdit, setPlanEdit] = React.useState(false);
+  const [planHist, setPlanHist] = React.useState(false);
+  const canEditPlan = !!(plan && plan.treatment_id);
+  // Merge a freshly-saved plan back into this running session, keeping the
+  // therapist's in-session checkmarks on goals/exercises that still exist.
+  function applyFreshPlan(fresh){
+    if (!fresh) return;
+    const freshGoals = planGoalsOf(fresh).map(g => {
+      const prev = goals.find(x => x.g === g.g); return prev ? { ...g, done: prev.done } : g;
+    });
+    const freshEx = planExercisesOf(fresh).map(e => {
+      const prev = exercises.find(x => x.name === e.name); return prev ? { ...e, done: prev.done } : e;
+    });
+    update({ plan: fresh, goals: freshGoals, exercises: freshEx,
+      type: (fresh.name || fresh.category) || s.type });
+  }
+
   // ── Handlers ──
   const dictationStopRef = React.useRef(null);
   React.useEffect(()=>()=>{ try { dictationStopRef.current && dictationStopRef.current(); } catch {} }, []);
@@ -525,7 +544,11 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
           <div className="card card-pad">
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12,gap:8,flexWrap:"wrap"}}>
               <div className="h3">خطة العلاج: {plan.name || plan.template_name || plan.treatment_id}</div>
-              <span className="badge b-blue"><span className="dot"></span>{remaining != null ? `متبقٍ ${remaining} جلسة` : "بدون عدد محدد"}</span>
+              <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                <span className="badge b-blue"><span className="dot"></span>{remaining != null ? `متبقٍ ${remaining} جلسة` : "بدون عدد محدد"}</span>
+                <button className="btn btn-ghost" style={{fontSize:12,padding:"5px 10px"}} onClick={()=>setPlanHist(true)}><I.Clock size={13}/> السجل</button>
+                <button className="btn btn-secondary" style={{fontSize:12,padding:"5px 10px"}} onClick={()=>setPlanEdit(true)} disabled={!canEditPlan}><I.Edit size={13}/> تعديل الخطة</button>
+              </div>
             </div>
             <div className="rgrid c-sm" style={{"--gtc":"1fr 1fr",gap:"6px 18px",fontSize:12.5}}>
               <div><span className="muted">الأخصائي: </span>{plan.therapist_name || plan.therapist_id || "—"}</div>
@@ -646,7 +669,221 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
           </div>
         </div>
       </div>
+
+      {planEdit && plan && (
+        <PlanEditModal plan={plan} onClose={()=>setPlanEdit(false)}
+          onSaved={(fresh)=>{ applyFreshPlan(fresh); setPlanEdit(false); }}/>
+      )}
+      {planHist && plan && <PlanHistoryModal plan={plan} onClose={()=>setPlanHist(false)}/>}
     </div>
+  );
+}
+
+// ── PlanEditModal — edit the active treatment plan DURING a session ──
+// The therapist can refine goals, exercises, methods, diagnosis, the home
+// program and warnings. Saving goes through TreatmentsAPI.update, which
+// snapshots the PREVIOUS version into the plan's history server-side — so no
+// earlier plan is ever lost. The patient keeps their full plan timeline.
+function PlanEditModal({ plan, onClose, onSaved }){
+  const [diagnosis, setDiagnosis] = React.useState(plan.diagnosis || "");
+  const [bodyPart,  setBodyPart]  = React.useState(plan.body_part || "");
+  const [weekly,    setWeekly]    = React.useState(plan.weekly_frequency != null ? String(plan.weekly_frequency) : "");
+  const [home,      setHome]      = React.useState(plan.home_instructions || "");
+  const [warnings,  setWarnings]  = React.useState(plan.warnings || "");
+  const [goals,     setGoals]     = React.useState(() => planGoalsOf(plan));
+  const [exercises, setExercises] = React.useState(() => planExercisesOf(plan));
+  const [methods,   setMethods]   = React.useState(() => planMethodsOf(plan));
+  const [ng, setNg] = React.useState("");
+  const [ne, setNe] = React.useState("");
+  const [nm, setNm] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+
+  const addGoal = () => { const v = ng.trim(); if (v) { setGoals(g => [...g, { g: v, done:false }]); setNg(""); } };
+  const addEx   = () => { const v = ne.trim(); if (v) { setExercises(e => [...e, { name: v, done:false }]); setNe(""); } };
+  const addMeth = () => { const v = nm.trim(); if (v && !methods.includes(v)) { setMethods(m => [...m, v]); setNm(""); } };
+
+  async function save(){
+    if (!window.TreatmentsAPI || !plan.treatment_id) { onClose(); return; }
+    setSaving(true);
+    const payload = {
+      _change_source: "session",
+      diagnosis, body_part: bodyPart,
+      home_instructions: home, warnings,
+      weekly_frequency: weekly === "" ? "" : String(parseInt(weekly, 10) || 0),
+      goals: goals.map(g => ({ g: (g.g || "").trim(), done: !!g.done })).filter(g => g.g),
+      exercises: exercises.map(e => ({ name: (e.name || "").trim(), done: !!e.done })).filter(e => e.name),
+      methods: methods.map(m => (m || "").trim()).filter(Boolean),
+    };
+    let res = null;
+    try { res = await window.TreatmentsAPI.update(plan.treatment_id, payload); }
+    catch (e) { res = { ok:false, error: e.message }; }
+    setSaving(false);
+    if (res && res.ok === false) {
+      window.showToast && window.showToast(res.error || "تعذّر حفظ الخطة", "error");
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("kinetic:treatments-updated"));
+    window.showToast && window.showToast("تم حفظ الخطة — وحُفظت النسخة السابقة في السجل", "success");
+    let fresh = (res && res.row) || null;
+    if (!fresh) { try { fresh = await window.TreatmentsAPI.get(plan.treatment_id); } catch {} }
+    onSaved(fresh || { ...plan, ...payload });
+  }
+
+  const chip = { display:"inline-flex", alignItems:"center", gap:6, background:"var(--ink-50)",
+    border:"1px solid var(--ink-200)", borderRadius:999, padding:"5px 10px", fontSize:12.5 };
+  const xbtn = { border:"none", background:"transparent", cursor:"pointer", color:"var(--ink-500)", display:"flex", padding:0 };
+
+  return (
+    <Modal open onClose={onClose} title="تعديل خطة العلاج" width={620}
+      footer={<>
+        <button className="btn btn-secondary" onClick={onClose} disabled={saving}>إلغاء</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> {saving ? "جارٍ الحفظ…" : "حفظ الخطة"}</button>
+      </>}>
+      <div className="muted" style={{fontSize:12.5, marginBottom:14}}>
+        أي تعديل هنا يُحفظ على خطة المريض، مع الاحتفاظ بالنسخة السابقة كاملةً في «سجل الخطة». لا يُحذف أي شيء من التاريخ.
+      </div>
+
+      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)", gap:14, marginBottom:14}}>
+        <Field label="التشخيص">
+          <input className="input" value={diagnosis} onChange={e=>setDiagnosis(e.target.value)} placeholder="التشخيص"/>
+        </Field>
+        <Field label="المنطقة / العضو">
+          <input className="input" value={bodyPart} onChange={e=>setBodyPart(e.target.value)} placeholder="مثال: الكتف الأيمن"/>
+        </Field>
+        <Field label="التكرار الأسبوعي">
+          <input className="input" type="number" min="0" value={weekly} onChange={e=>setWeekly(e.target.value)} placeholder="عدد الجلسات/أسبوع"/>
+        </Field>
+      </div>
+
+      {/* Goals */}
+      <div style={{marginBottom:14}}>
+        <div className="label" style={{marginBottom:6}}>أهداف العلاج</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:8}}>
+          {goals.length === 0 && <span className="muted" style={{fontSize:12.5}}>لا أهداف — أضِف هدفًا بالأسفل.</span>}
+          {goals.map((g,i)=>(
+            <span key={i} style={chip}>{g.g}
+              <button style={xbtn} onClick={()=>setGoals(arr=>arr.filter((_,idx)=>idx!==i))}><I.X size={12}/></button>
+            </span>
+          ))}
+        </div>
+        <div style={{display:"flex",gap:8}}>
+          <input className="input" value={ng} onChange={e=>setNg(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addGoal();}}} placeholder="هدف جديد…"/>
+          <button className="btn btn-secondary" onClick={addGoal} style={{whiteSpace:"nowrap"}}><I.Plus size={13}/> إضافة</button>
+        </div>
+      </div>
+
+      {/* Exercises */}
+      <div style={{marginBottom:14}}>
+        <div className="label" style={{marginBottom:6}}>التمارين</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:8}}>
+          {exercises.length === 0 && <span className="muted" style={{fontSize:12.5}}>لا تمارين — أضِف تمرينًا بالأسفل.</span>}
+          {exercises.map((x,i)=>(
+            <span key={i} style={chip}>{x.name}
+              <button style={xbtn} onClick={()=>setExercises(arr=>arr.filter((_,idx)=>idx!==i))}><I.X size={12}/></button>
+            </span>
+          ))}
+        </div>
+        <div style={{display:"flex",gap:8}}>
+          <input className="input" value={ne} onChange={e=>setNe(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addEx();}}} placeholder="تمرين جديد…"/>
+          <button className="btn btn-secondary" onClick={addEx} style={{whiteSpace:"nowrap"}}><I.Plus size={13}/> إضافة</button>
+        </div>
+      </div>
+
+      {/* Methods */}
+      <div style={{marginBottom:14}}>
+        <div className="label" style={{marginBottom:6}}>طرق العلاج</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:8}}>
+          {methods.length === 0 && <span className="muted" style={{fontSize:12.5}}>لا طرق محددة.</span>}
+          {methods.map((m,i)=>(
+            <span key={i} style={chip}>{m}
+              <button style={xbtn} onClick={()=>setMethods(arr=>arr.filter((_,idx)=>idx!==i))}><I.X size={12}/></button>
+            </span>
+          ))}
+        </div>
+        <div style={{display:"flex",gap:8}}>
+          <input className="input" value={nm} onChange={e=>setNm(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addMeth();}}} placeholder="طريقة علاج…"/>
+          <button className="btn btn-secondary" onClick={addMeth} style={{whiteSpace:"nowrap"}}><I.Plus size={13}/> إضافة</button>
+        </div>
+      </div>
+
+      <div className="rgrid c-sm" style={{"--gtc":"1fr", gap:14}}>
+        <Field label="البرنامج المنزلي">
+          <textarea className="input" style={{height:70,resize:"vertical"}} value={home} onChange={e=>setHome(e.target.value)} placeholder="تعليمات التمارين المنزلية…"/>
+        </Field>
+        <Field label="تحذيرات / موانع">
+          <textarea className="input" style={{height:60,resize:"vertical"}} value={warnings} onChange={e=>setWarnings(e.target.value)} placeholder="أي تحذيرات أو موانع…"/>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+// ── PlanHistoryModal — the plan's full revision timeline (سجل الخطة) ──
+// Lists every previous version of the plan (newest first): who edited it, when,
+// and a readable snapshot of what it held before that edit. Read-only — history
+// is never changed.
+function PlanHistoryModal({ plan, onClose }){
+  const [rows, setRows] = React.useState(null);
+  const [openId, setOpenId] = React.useState(null);
+  React.useEffect(()=>{
+    let on = true;
+    (async()=>{
+      if (!window.TreatmentsAPI || !window.TreatmentsAPI.revisions || !plan.treatment_id) { setRows([]); return; }
+      let r = null;
+      try { r = await window.TreatmentsAPI.revisions(plan.treatment_id); } catch {}
+      if (on) setRows((r && r.rows) || []);
+    })();
+    return ()=>{ on = false; };
+  }, [plan.treatment_id]);
+
+  const fmtWhen = (d)=>{ try { return new Date(d).toLocaleString("ar-EG"); } catch { return String(d||""); } };
+  const srcLabel = (s)=> s === "session" ? "من الجلسة" : s === "plan" ? "من شاشة التشخيص" : "تعديل";
+
+  return (
+    <Modal open onClose={onClose} title="سجل خطة العلاج" width={600}
+      footer={<button className="btn btn-secondary" onClick={onClose}>إغلاق</button>}>
+      <div className="muted" style={{fontSize:12.5, marginBottom:14}}>
+        كل نسخة سابقة من الخطة محفوظة هنا بتاريخها ومن قام بالتعديل — النسخة الحالية تظهر في بطاقة الخطة بالأعلى.
+      </div>
+      {rows == null ? (
+        <div className="muted" style={{fontSize:13, padding:"24px 0", textAlign:"center"}}>جارٍ تحميل السجل…</div>
+      ) : rows.length === 0 ? (
+        <div className="muted" style={{fontSize:13, padding:"24px 0", textAlign:"center"}}>لا تعديلات سابقة — هذه أول نسخة من الخطة.</div>
+      ) : (
+        <div style={{display:"flex", flexDirection:"column", gap:10, maxHeight:420, overflowY:"auto"}}>
+          {rows.map(r=>{
+            const snap = r.snapshot || {};
+            const g = planGoalsOf(snap), ex = planExercisesOf(snap), me = planMethodsOf(snap);
+            const open = openId === r.revision_id;
+            return (
+              <div key={r.revision_id} style={{border:"1px solid var(--ink-200)", borderRadius:12, overflow:"hidden"}}>
+                <button onClick={()=>setOpenId(open ? null : r.revision_id)}
+                  style={{width:"100%", display:"flex", alignItems:"center", gap:10, padding:"10px 12px", background:"var(--ink-50)", border:"none", cursor:"pointer", textAlign:"right"}}>
+                  <span className="badge b-blue">نسخة {r.version_num}</span>
+                  <div style={{flex:1, minWidth:0}}>
+                    <div style={{fontSize:12.5, fontWeight:500}}>{r.edited_by_name || "—"} · {srcLabel(r.change_source)}</div>
+                    <div className="muted" style={{fontSize:11}}>{fmtWhen(r.edited_at)}</div>
+                  </div>
+                  <I.Chevron size={14}/>
+                </button>
+                {open && (
+                  <div style={{padding:"12px 14px", fontSize:12.5, lineHeight:1.7, display:"flex", flexDirection:"column", gap:6}}>
+                    <div><span className="muted">التشخيص: </span>{snap.diagnosis || "—"}</div>
+                    {snap.body_part && <div><span className="muted">المنطقة: </span>{snap.body_part}</div>}
+                    <div><span className="muted">الأهداف: </span>{g.length ? g.map(x=>x.g).join("، ") : "—"}</div>
+                    <div><span className="muted">التمارين: </span>{ex.length ? ex.map(x=>x.name).join("، ") : "—"}</div>
+                    <div><span className="muted">طرق العلاج: </span>{me.length ? me.join("، ") : "—"}</div>
+                    {snap.home_instructions && <div><span className="muted">البرنامج المنزلي: </span>{snap.home_instructions}</div>}
+                    {snap.warnings && <div style={{color:"var(--red)"}}><span className="muted">تحذيرات: </span>{snap.warnings}</div>}
+                    {snap.weekly_frequency != null && snap.weekly_frequency !== "" && <div><span className="muted">التكرار: </span>{snap.weekly_frequency}/أسبوع</div>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Modal>
   );
 }
 

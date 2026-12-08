@@ -2745,6 +2745,23 @@ async function activeTreatmentFor(patientId) {
   return (res.rows && res.rows[0]) || null;
 }
 
+// Revision history of one treatment plan (سجل تعديلات الخطة). Every edit to a
+// plan snapshots the previous version server-side; this reads them back,
+// newest first. Each row: { revision_id, version_num, snapshot, change_source,
+// edited_by_name, edited_at }.
+async function listTreatmentRevisions(treatmentId, opts = {}) {
+  if (!sb || !treatmentId) return { rows: [], count: 0 };
+  try {
+    const { data, error } = await sb.rpc('list_treatment_revisions', {
+      p_treatment_id: treatmentId,
+      p_limit:  opts.limit  || 100,
+      p_offset: opts.offset || 0,
+    });
+    if (error) { console.warn('list_treatment_revisions failed', error.message || error); return { rows: [], count: 0, error: error.message }; }
+    return { rows: (data && data.rows) || [], count: (data && data.count) || 0 };
+  } catch (e) { console.warn('list_treatment_revisions failed', e); return { rows: [], count: 0, error: e.message }; }
+}
+
 const TreatmentsAPI = {
   list:      listTreatments,
   get:       getTreatment,
@@ -2752,6 +2769,7 @@ const TreatmentsAPI = {
   update:    updateTreatment,
   delete:    deleteTreatment,
   activeFor: activeTreatmentFor,
+  revisions: listTreatmentRevisions,
 };
 window.TreatmentsAPI = TreatmentsAPI;
 
