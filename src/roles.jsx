@@ -20,7 +20,7 @@ const ROLE_ROUTES = {
   "مدير":          ["dashboard","patients","appointments","treatments","sessions","payments","packages","campaigns","reports","settings"],
   "موظف استقبال":  ["dashboard","appointments","patients","payments","reports"],
   "طبيب":          ["dashboard","patients","appointments","treatments","sessions","reports","settings"],
-  "الأخصائي":       ["dashboard","appointments","sessions","patients"],
+  "الأخصائي":       ["dashboard","sessions","patients"],
 };
 
 // Tailored label for each role's home tab.
@@ -154,9 +154,75 @@ function ApptRow({ a, right }){
 // ════════════════════════════════════════════════════════════════
 // RECEPTIONIST — front desk: today's flow, check-ins, daily cash
 // ════════════════════════════════════════════════════════════════
+// Clinic payment / expense methods — shared across the expense modal and
+// the financial reports.
+const PAYMENT_METHODS = ["كاش","فيزا","فودافون كاش","انستاباي"];
+window.PAYMENT_METHODS = PAYMENT_METHODS;
+
+// ════════════════════════════════════════════════════════════════
+// Expense capture — clinic-wide outgoings (التزامات / مشتريات) added
+// by doctors and receptionists from their dashboard. Simple by design:
+// amount + the item bought + method. Feeds "إجمالي المصروفات" in reports.
+// ════════════════════════════════════════════════════════════════
+function ExpenseModal({ onClose, onSaved }){
+  const [amount, setAmount] = React.useState("");
+  const [item, setItem]     = React.useState("");
+  const [method, setMethod] = React.useState(PAYMENT_METHODS[0]);
+  const [date, setDate]     = React.useState(new Date().toISOString().slice(0,10));
+  const [saving, setSaving] = React.useState(false);
+
+  async function save(){
+    const amt = Number(amount);
+    if (!(amt > 0)) { window.showToast && window.showToast("أدخل مبلغًا صحيحًا", "error"); return; }
+    if (!item.trim()) { window.showToast && window.showToast("اكتب الشيء المشترى أو الالتزام", "error"); return; }
+    const me = window.ME || {};
+    setSaving(true);
+    try {
+      await window.KineticData.upsert("expenses", {
+        expense_id: "EXP-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,5),
+        amount: amt,
+        item: item.trim(),
+        method,
+        date,
+        created_by: me.auth_uid || me.id || null,
+        created_by_name: me.name || me.email || "—",
+        status: "active",
+        created_at: new Date().toISOString(),
+      });
+      window.showToast && window.showToast("تم تسجيل المصروف", "success");
+      onSaved && onSaved();
+      onClose && onClose();
+    } catch (e) {
+      console.warn("save expense failed", e);
+      window.showToast && window.showToast("تعذّر تسجيل المصروف", "error");
+    } finally { setSaving(false); }
+  }
+
+  return (
+    <Modal open onClose={onClose} title="تسجيل مصروف" width={460}
+      footer={<>
+        <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> حفظ المصروف</button>
+      </>}>
+      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
+        <Field label="المبلغ (ج.م)" required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></Field>
+        <Field label="التاريخ"><input className="input" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field>
+        <Field label="الشيء المشترى / الالتزام" required span={2}><input className="input" placeholder="مثال: أدوات مكتبية، صيانة جهاز…" value={item} onChange={e=>setItem(e.target.value)}/></Field>
+        <Field label="طريقة الدفع" span={2}>
+          <select className="input" value={method} onChange={e=>setMethod(e.target.value)}>
+            {PAYMENT_METHODS.map(m=> <option key={m} value={m}>{m}</option>)}
+          </select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+window.ExpenseModal = ExpenseModal;
+
 function ReceptionDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
+  const [expenseOpen, setExpenseOpen] = React.useState(false);
   const appts   = DATA.appts;
   const booked  = appts.filter(a=>a.status!=="متاح");
   const free    = appts.filter(a=>a.status==="متاح");
@@ -181,6 +247,7 @@ function ReceptionDashboard({ go, user }){
         sub={`${todayLabelAr()} — حركة مكتب الاستقبال اليوم في ${activeBranchName()}.`}
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("patients")}><I.Plus size={14}/> مريض جديد</button>
+          <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
           <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> حجز موعد</button>
         </>}
@@ -253,6 +320,7 @@ function ReceptionDashboard({ go, user }){
           onDone={()=>setQuickPayOpen(false)}
         />
       )}
+      {expenseOpen && <ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
     </Page>
   );
 }
@@ -262,6 +330,8 @@ function ReceptionDashboard({ go, user }){
 // DOCTOR — clinical: my caseload, my clinic today, plans to review
 // ════════════════════════════════════════════════════════════════
 function DoctorDashboard({ go, user }){
+  window.useDataVersion && window.useDataVersion();
+  const [expenseOpen, setExpenseOpen] = React.useState(false);
   const myPatients = scopePatients(DATA.patients);
   const myAppts    = scopeAppts(DATA.appts).filter(a=>a.status!=="متاح");
   const active     = myPatients.filter(p=>p.status==="نشط");
@@ -282,6 +352,7 @@ function DoctorDashboard({ go, user }){
         sub={`${todayLabelAr()} — لديك ${myAppts.length} مواعيد و${active.length} مريض نشط تحت رعايتك.`}
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("treatments")}><I.Clipboard size={14}/> التشخيص</button>
+          <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
           <button className="btn btn-blue" onClick={()=>go("patients")}><I.Users size={14}/> مرضاي</button>
         </>}
       />
@@ -336,6 +407,7 @@ function DoctorDashboard({ go, user }){
           </div>
         </div>
       </div>
+      {expenseOpen && <ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
     </Page>
   );
 }
@@ -374,7 +446,7 @@ function TherapistDashboard({ go, user }){
         <div className="card card-pad">
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
             <div><div className="h2">جدولي اليوم</div><div className="muted" style={{fontSize:12.5,marginTop:2}}>اضغط لبدء الجلسة وتسجيل الملاحظات</div></div>
-            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("appointments")}>التقويم <I.ArrowRight size={12}/></button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("sessions")}>جلسات اليوم <I.ArrowRight size={12}/></button>
           </div>
           <div style={{display:"flex",flexDirection:"column",gap:8}}>
             {myAppts.map(a=>(

@@ -1762,7 +1762,42 @@ function NewInvoiceModal({ onClose }) {
 
 // ───────────── Packages ─────────────
 function Packages({ go }) {
+  window.useDataVersion && window.useDataVersion();
   const [editing, setEditing] = React.useState(null);
+  const setEd = (k, v) => setEditing(s => ({ ...s, [k]: v }));
+
+  // Persist a new or edited package. Previously the save button only closed
+  // the modal, so new packages never reached the DB (and so never showed up
+  // in the new-patient package picker). Now it writes through KineticData.
+  async function savePackage() {
+    const name = String(editing.name || "").trim();
+    if (!name) { if (window.showToast) window.showToast("أدخل اسم الباقة", "error"); return; }
+    const sessions = Number(editing.sessions) || 0;
+    if (sessions <= 0) { if (window.showToast) window.showToast("أدخل عدد جلسات صحيح", "error"); return; }
+    const isNew = editing.mode === "new" || !editing.id;
+    const id = isNew
+      ? "PK-" + Math.floor(1000 + Math.random() * 9000) + "-" + Math.random().toString(36).slice(2, 5)
+      : editing.id;
+    const row = {
+      id,
+      name,
+      sessions,
+      price: Number(editing.price) || 0,
+      color: editing.color || "#7BBDE8",
+      active: editing.active !== false,
+      popular: editing.popular === true,
+      sold: Number(editing.sold) || 0,
+    };
+    try {
+      await window.KineticData.upsert("packages", row);
+      if (window.showToast) window.showToast(isNew ? `تمت إضافة ${name}` : `تم حفظ ${name}`, "success");
+      setEditing(null);
+    } catch (e) {
+      console.warn("save package failed", e);
+      if (window.showToast) window.showToast("تعذّر حفظ الباقة", "error");
+    }
+  }
+
   const toggleActive = async (p) => {
     const next = { ...p, active: !p.active };
     try { await window.KineticData.upsert("packages", next); }
@@ -1834,15 +1869,17 @@ function Packages({ go }) {
         <Modal open onClose={()=>setEditing(null)} title={editing.mode==="new"?"باقة جديدة":`تعديل ${editing.name}`}
           footer={<>
             <button className="btn btn-secondary" onClick={()=>setEditing(null)}>إلغاء</button>
-            <button className="btn btn-blue" onClick={()=>setEditing(null)}><I.Check size={13}/> حفظ الباقة</button>
+            <button className="btn btn-blue" onClick={savePackage}><I.Check size={13}/> حفظ الباقة</button>
           </>}>
           <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
-            <Field label="الاسم" required span={2}><input className="input" defaultValue={editing.name||""} placeholder="مثال: الباقة الأساسية 10"/></Field>
-            <Field label="الجلسات"><input className="input" type="number" defaultValue={editing.sessions||""}/></Field>
-            <Field label="السعر (ج.م)"><input className="input" type="number" defaultValue={editing.price||""}/></Field>
-            <Field label="اللون"><input className="input" type="color" defaultValue={editing.color||"#7BBDE8"}/></Field>
-            <Field label="الصلاحية (أيام)"><input className="input" type="number" defaultValue="90"/></Field>
-            <Field label="الوصف" span={2}><textarea className="input" style={{height:70,padding:10}} placeholder="ملاحظات داخلية"/></Field>
+            <Field label="الاسم" required span={2}><input className="input" value={editing.name||""} onChange={e=>setEd("name", e.target.value)} placeholder="مثال: الباقة الأساسية 10"/></Field>
+            <Field label="الجلسات" required><input className="input" type="number" min="1" value={editing.sessions||""} onChange={e=>setEd("sessions", e.target.value)}/></Field>
+            <Field label="السعر (ج.م)"><input className="input" type="number" min="0" value={editing.price||""} onChange={e=>setEd("price", e.target.value)}/></Field>
+            <Field label="اللون"><input className="input" type="color" value={editing.color||"#7BBDE8"} onChange={e=>setEd("color", e.target.value)}/></Field>
+            <Field label="الأكثر طلبًا">
+              <button type="button" onClick={()=>setEd("popular", !editing.popular)} className={`switch ${editing.popular?"on":""}`} style={{border:"none",padding:0,background:"transparent",cursor:"pointer"}} title="تمييز كالأكثر طلبًا"><div className="knob"></div></button>
+            </Field>
+            <Field label="الوصف" span={2}><textarea className="input" style={{height:70,padding:10}} value={editing.notes||""} onChange={e=>setEd("notes", e.target.value)} placeholder="ملاحظات داخلية"/></Field>
           </div>
         </Modal>
       )}
@@ -2959,86 +2996,140 @@ function reportInRange(dateStr, from, to) {
   if (to && d > to) return false;
   return true;
 }
-// Shared filter + pagination state for a report tab.
-function useReportState() {
-  const [f, setF] = React.useState({
-    from: reportDaysAgo(30), to: reportToday(),
-    therapist: "all", doctor: "all", patient: "all", q: "",
+// ── Shared financial-report helpers ───────────────────────────
+// All three financial tabs (daily / monthly / yearly) read the same live
+// Supabase-hydrated tables, so the joins live here once.
+
+const AR_MONTHS = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+
+// patient_id → patient row.
+function finPatientIndex() {
+  const m = {}; (DATA.patients || []).forEach(p => { m[p.id || p.patient_id] = p; }); return m;
+}
+// patient_id → the subscription that represents their package (latest active,
+// else latest of any status). Drives per-session package amount / paid / due.
+function finSubByPatient() {
+  const m = {};
+  (DATA.subscriptions || []).forEach(s => {
+    const pid = s.patient_id; if (!pid) return;
+    const cur = m[pid];
+    const sNew = String(s.created_at || s.updated_at || "");
+    const better =
+      !cur ? true
+      : (s.status === "active" && cur.status !== "active") ? true
+      : (s.status === "active") === (cur.status === "active")
+          ? sNew.localeCompare(String(cur.created_at || cur.updated_at || "")) >= 0
+          : false;
+    if (better) m[pid] = s;
   });
-  const set = (k, v) => setF(s => ({ ...s, [k]: v }));
-  const [page, setPage] = React.useState(1);
-  React.useEffect(() => { setPage(1); }, [f.from, f.to, f.therapist, f.doctor, f.patient, f.q]);
-  return { f, set, page, setPage };
+  return m;
 }
-// Dropdown option lists sourced live from Supabase-hydrated DATA.
-function useReportOpts() {
-  return {
-    therapists: Array.from(new Set((DATA.therapists || []).map(t => t.name).filter(Boolean))),
-    doctors: Array.from(new Set((DATA.doctors || []).map(d => d.name).filter(Boolean))),
-    patients: (DATA.patients || []).map(p => ({ id: p.id || p.patient_id, name: p.name })).filter(p => p.id),
-  };
+// patient_id → payment method from their most recent invoice.
+function finMethodByPatient() {
+  const m = {};
+  (DATA.payments || []).slice()
+    .sort((a, b) => String(a.date || a.created_at || "").localeCompare(String(b.date || b.created_at || "")))
+    .forEach(v => { if (v.patient_id && v.method && v.method !== "—") m[v.patient_id] = v.method; });
+  return m;
 }
-// Human-readable filter list for the Excel header + on-screen summary.
-function reportActiveFilters(f, show, opts) {
-  const list = [{ label: "الفترة", value: `${f.from || "—"} ← ${f.to || "—"}` }];
-  if (show.therapist && f.therapist !== "all") list.push({ label: "الأخصائي", value: f.therapist });
-  if (show.doctor && f.doctor !== "all") list.push({ label: "الطبيب", value: f.doctor });
-  if (show.patient && f.patient !== "all") {
-    const p = (opts.patients || []).find(x => x.id === f.patient);
-    list.push({ label: "المريض", value: p ? p.name : f.patient });
-  }
-  if (f.q) list.push({ label: "بحث", value: f.q });
-  return list;
+// The provider who ran a session: the session's therapist, else the
+// patient's doctor. Used for the per-doctor session breakdown + filter.
+function finProviderOf(session, patientById) {
+  if (session.therapist && session.therapist !== "—") return session.therapist;
+  const p = patientById[session.patient_id];
+  if (p && p.dr && p.dr !== "—") return p.dr;
+  return "—";
+}
+// Distinct provider names seen on sessions, plus the roster — so the filter
+// lists everyone who could appear.
+function finProviderList(patientById) {
+  const set = new Set();
+  (DATA.sessions || []).forEach(s => { const n = finProviderOf(s, patientById); if (n && n !== "—") set.add(n); });
+  (DATA.therapists || []).forEach(t => { if (t.name) set.add(t.name); });
+  (DATA.doctors || []).forEach(d => { if (d.name) set.add(d.name); });
+  return Array.from(set).sort((a, b) => a.localeCompare(b, "ar"));
+}
+// Money actually collected in [from,to] — real payment transactions when
+// available, otherwise the paid amount on invoices dated in range.
+function finIncomeInRange(from, to) {
+  const hist = (DATA.paymentHistory || []).filter(p => reportInRange(p.date || p.created_at, from, to));
+  if (hist.length) return hist.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  return (DATA.payments || [])
+    .filter(v => reportInRange(v.date || v.created_at, from, to))
+    .reduce((s, v) => s + (Number(v.paid) || 0), 0);
+}
+// Expenses (مصروفات) recorded in [from,to].
+function finExpensesInRange(from, to) {
+  return (DATA.expenses || [])
+    .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
+    .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+}
+// Sessions in [from,to], optionally narrowed to one provider.
+function finSessionsInRange(from, to, provider, patientById) {
+  return (DATA.sessions || []).filter(s => {
+    if (!reportInRange(s.date || s.created_at, from, to)) return false;
+    if (provider && provider !== "all" && finProviderOf(s, patientById) !== provider) return false;
+    return true;
+  });
+}
+// Per-provider session counts for a set of sessions → sorted rows.
+function finSessionsByProvider(sessions, patientById) {
+  const counts = {};
+  sessions.forEach(s => { const n = finProviderOf(s, patientById); counts[n] = (counts[n] || 0) + 1; });
+  return Object.keys(counts).map(name => ({ id: name, provider: name, sessions: counts[name] }))
+    .sort((a, b) => b.sessions - a.sessions);
+}
+const finFmtK = (v) => v >= 1000 ? `EGP ${(v / 1000).toFixed(1)}K` : `EGP ${Math.round(Number(v) || 0).toLocaleString()}`;
+
+// Acquisition-source breakdown for patients registered in [from,to]
+// (كيف عرفنا المريض؟). Rows sorted most-common first.
+function finSourcesInRange(from, to) {
+  const counts = {};
+  (DATA.patients || []).forEach(p => {
+    const d = p.registered || String(p.created_at || "").slice(0, 10);
+    if (!reportInRange(d, from, to)) return;
+    const src = (p.source && String(p.source).trim()) || "غير محدد";
+    counts[src] = (counts[src] || 0) + 1;
+  });
+  return Object.keys(counts).map(k => ({ id: k, source: k, count: counts[k] }))
+    .sort((a, b) => b.count - a.count);
 }
 
-// Date-range + entity filter bar with search + Excel export button.
-function ReportFilterBar({ f, set, opts, show, onExport, searchPlaceholder = "بحث…" }) {
+// Chips card showing where the period's new patients came from.
+function FinSourceBreakdown({ from, to }) {
+  const rows = finSourcesInRange(from, to);
+  const total = rows.reduce((s, r) => s + r.count, 0);
   return (
     <div className="card card-pad" style={{ marginBottom: 18 }}>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
-        <div style={{ minWidth: 140 }}>
-          <div className="label">من تاريخ</div>
-          <input type="date" className="input" value={f.from} max={f.to || undefined} onChange={e => set("from", e.target.value)} />
-        </div>
-        <div style={{ minWidth: 140 }}>
-          <div className="label">إلى تاريخ</div>
-          <input type="date" className="input" value={f.to} min={f.from || undefined} onChange={e => set("to", e.target.value)} />
-        </div>
-        {show.therapist && (
-          <div style={{ minWidth: 150 }}>
-            <div className="label">الأخصائي</div>
-            <select className="input" value={f.therapist} onChange={e => set("therapist", e.target.value)}>
-              <option value="all">كل الأخصائيين</option>
-              {opts.therapists.map(n => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </div>
-        )}
-        {show.doctor && (
-          <div style={{ minWidth: 150 }}>
-            <div className="label">الطبيب</div>
-            <select className="input" value={f.doctor} onChange={e => set("doctor", e.target.value)}>
-              <option value="all">كل الأطباء</option>
-              {opts.doctors.map(n => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </div>
-        )}
-        {show.patient && (
-          <div style={{ minWidth: 170 }}>
-            <div className="label">المريض</div>
-            <select className="input" value={f.patient} onChange={e => set("patient", e.target.value)}>
-              <option value="all">كل المرضى</option>
-              {opts.patients.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </div>
-        )}
-        <div style={{ flex: 1, minWidth: 170 }}>
-          <div className="label">بحث</div>
-          <input className="input" placeholder={searchPlaceholder} value={f.q} onChange={e => set("q", e.target.value)} />
-        </div>
-        <button className="btn btn-blue" onClick={onExport} style={{ whiteSpace: "nowrap" }}>
-          <I.Download size={14} /> تصدير Excel
-        </button>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+        <div className="h2">مصادر المرضى الجدد (عرفونا من)</div>
+        <span className="muted" style={{ fontSize: 12.5 }}>{total.toLocaleString()} مريض جديد في الفترة</span>
       </div>
+      {total === 0 ? (
+        <div className="muted" style={{ fontSize: 13, padding: "16px 0", textAlign: "center" }}>لا مرضى جدد مسجّلين في هذه الفترة.</div>
+      ) : (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {rows.map(r => (
+            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--ink-50)", border: "1px solid var(--ink-200)", borderRadius: 999, padding: "6px 12px", fontSize: 12.5 }}>
+              <span style={{ fontWeight: 500 }}>{r.source}</span>
+              <span className="mono" style={{ fontWeight: 600, color: "var(--blue-700)" }}>{r.count}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Provider (doctor / therapist) dropdown — shared by all three tabs.
+function FinProviderSelect({ value, onChange, providers }) {
+  return (
+    <div style={{ minWidth: 180 }}>
+      <div className="label">الطبيب / الأخصائي</div>
+      <select className="input" value={value} onChange={e => onChange(e.target.value)}>
+        <option value="all">كل الأطباء</option>
+        {providers.map(n => <option key={n} value={n}>{n}</option>)}
+      </select>
     </div>
   );
 }
@@ -3085,27 +3176,26 @@ function ReportTable({ columns, rows, page, setPage, empty }) {
 
 function Reports({ go }) {
   window.useDataVersion && window.useDataVersion();
-  const [section, setSection] = React.useState("financial");
+  const [section, setSection] = React.useState("daily");
 
   const cats = [
-    { id: "financial",   l: "المالية",     icon: <I.Dollar size={15} /> },
-    { id: "medical",     l: "الطبي",       icon: <I.Heart size={15} /> },
-    { id: "operational", l: "التشغيلية",   icon: <I.Activity size={15} /> },
+    { id: "daily",   l: "اليومية", icon: <I.Calendar size={15} /> },
+    { id: "monthly", l: "الشهرية", icon: <I.Chart size={15} /> },
+    { id: "yearly",  l: "السنوية", icon: <I.Activity size={15} /> },
   ];
 
   return (
     <Page>
       <div className="page-head">
         <div>
-          <div className="crumb"><span>الرئيسية</span><I.Chevron size={11}/><span>التقارير</span></div>
-          <div className="h1">التقارير</div>
-          <div className="muted" style={{fontSize:13.5,marginTop:4}}>تحليلات مالية وطبية وتشغيلية — بيانات مباشرة من قاعدة البيانات.</div>
+          <div className="crumb"><span>الرئيسية</span><I.Chevron size={11}/><span>التقارير المالية</span></div>
+          <div className="h1">التقارير المالية</div>
+          <div className="muted" style={{fontSize:13.5,marginTop:4}}>الإيرادات والمصروفات والجلسات — يومي / شهري / سنوي، مباشرة من قاعدة البيانات.</div>
         </div>
       </div>
 
       <div className="rgrid c-lg" style={{"--gtc":"220px 1fr"}}>
-        {/* Clean 3-category sidebar — no submenus. Clicking a category
-            loads its full report in the main area. */}
+        {/* Three financial tabs — each loads a full report in the main area. */}
         <div className="card side-tabs" style={{padding:8,height:"fit-content"}}>
           {cats.map(s=>(
             <div key={s.id} className={"nav-item" + (section===s.id?" active":"")} style={{margin:0,marginBottom:4}} onClick={()=>setSection(s.id)}>
@@ -3115,304 +3205,307 @@ function Reports({ go }) {
         </div>
 
         <div>
-          {section==="financial" && <FinancialReport/>}
-          {section==="medical" && <MedicalReport/>}
-          {section==="operational" && <OperationalReport/>}
+          {section==="daily"   && <DailyFinancialReport/>}
+          {section==="monthly" && <MonthlyFinancialReport/>}
+          {section==="yearly"  && <YearlyFinancialReport/>}
         </div>
       </div>
     </Page>
   );
 }
 
-// ── Financial report (payments / invoices) ────────────────────
-function FinancialReport() {
+// ── Daily financial report ────────────────────────────────────
+// Per-session table for one chosen day: date, patient, provider, session
+// number, their package amount / paid / remaining, and payment method.
+// Plus day totals (sessions, income, expenses) and the day's expenses list.
+function DailyFinancialReport() {
   window.useDataVersion && window.useDataVersion();
-  const { f, set, page, setPage } = useReportState();
-  const opts = useReportOpts();
-  const show = { therapist: false, doctor: false, patient: true };
+  const [day, setDay] = React.useState(reportToday());
+  const [provider, setProvider] = React.useState("all");
+  const [page, setPage] = React.useState(1);
+  React.useEffect(() => { setPage(1); }, [day, provider]);
 
-  // Row-level financial data — one row per invoice, straight from the
-  // Supabase-hydrated payments table. No mock/static values.
-  const rows = React.useMemo(() => (DATA.payments || []).map(v => {
-    const amount = Number(v.amount) || 0, paid = Number(v.paid) || 0;
-    return {
-      id: v.id || v.invoice_id,
-      date: String(v.date || v.created_at || "").slice(0, 10),
-      patient: v.patient || "—",
-      patient_id: v.patient_id || null,
-      method: v.method || "—",
-      amount, paid, outstanding: Math.max(0, amount - paid),
-      status: v.status || "—",
-    };
-  }), [DATA.payments]);
+  const patientById    = React.useMemo(finPatientIndex, [DATA.patients]);
+  const subByPatient   = React.useMemo(finSubByPatient, [DATA.subscriptions]);
+  const methodByPatient = React.useMemo(finMethodByPatient, [DATA.payments]);
+  const providers      = React.useMemo(() => finProviderList(patientById), [patientById, DATA.sessions, DATA.therapists, DATA.doctors]);
 
-  const q = f.q.trim().toLowerCase();
-  const filtered = React.useMemo(() => rows.filter(r =>
-    reportInRange(r.date, f.from, f.to) &&
-    (f.patient === "all" || r.patient_id === f.patient) &&
-    (!q || [r.patient, r.method, r.id, r.status].some(x => String(x || "").toLowerCase().includes(q)))
-  ).sort((a, b) => String(b.date).localeCompare(String(a.date))), [rows, f.from, f.to, f.patient, q]);
-
-  const collected = filtered.reduce((s, r) => s + r.paid, 0);
-  const invoiced = filtered.reduce((s, r) => s + r.amount, 0);
-  const outstanding = filtered.reduce((s, r) => s + r.outstanding, 0);
-  const avg = filtered.length ? invoiced / filtered.length : 0;
-  const fmtK = (v) => v >= 1000 ? `EGP ${(v / 1000).toFixed(1)}K` : `EGP ${Math.round(v).toLocaleString()}`;
-
-  // Monthly collected trend + payment-method split from the filtered set.
-  const byMonth = {};
-  filtered.forEach(r => { if (r.date) byMonth[r.date.slice(0, 7)] = (byMonth[r.date.slice(0, 7)] || 0) + r.paid; });
-  const monthly = Object.keys(byMonth).sort().slice(-6).map(m => ({ label: m.slice(2), v: Math.round(byMonth[m] / 1000) }));
-  const byMethod = {};
-  filtered.forEach(r => { byMethod[r.method] = (byMethod[r.method] || 0) + r.paid; });
-  const methodColors = ["#7BBDE8", "#7E6BD3", "#3FA984", "#D49044", "#3A7FB5", "#BDD8E9"];
-  const methodData = Object.keys(byMethod).map((m, i) => ({ label: m, v: Math.round(byMethod[m]), color: methodColors[i % methodColors.length] })).filter(d => d.v > 0);
-
-  const columns = [
-    { key: "date", label: "التاريخ", type: "date", width: 12 },
-    { key: "patient", label: "المريض", type: "text", width: 20 },
-    { key: "method", label: "طريقة الدفع", type: "text", width: 14 },
-    { key: "amount", label: "المبلغ", type: "currency", total: true, width: 14 },
-    { key: "paid", label: "المدفوع", type: "currency", total: true, width: 14 },
-    { key: "outstanding", label: "المتبقي", type: "currency", total: true, width: 14 },
-    { key: "status", label: "الحالة", type: "text", width: 12 },
-  ];
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `تقرير-مالي-${reportToday()}.xlsx`, sheetName: "التقرير المالي",
-      title: "التقرير المالي", filters: reportActiveFilters(f, show, opts), columns, rows: filtered,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${filtered.length} صفًا إلى Excel`, "success");
-  }
-
-  return (
-    <div>
-      <ReportFilterBar f={f} set={set} opts={opts} show={show} onExport={doExport} searchPlaceholder="بحث بالمريض أو طريقة الدفع…" />
-
-      <div className="grid-4" style={{ marginBottom: 18 }}>
-        <StatCard label="محصّل" value={fmtK(collected)} accent="#3FA984" icon={<I.Check size={15} />} />
-        <StatCard label="إجمالي مفوتر" value={fmtK(invoiced)} accent="#3A7FB5" icon={<I.Dollar size={15} />} />
-        <StatCard label="متبقٍ" value={fmtK(outstanding)} accent="#D49044" icon={<I.Clock size={15} />} />
-        <StatCard label="عدد الفواتير" value={filtered.length.toLocaleString()} accent="#7BBDE8" icon={<I.Chart size={15} />} />
-      </div>
-
-      <div className="rgrid c-lg" style={{ "--gtc": "1.5fr 1fr", marginBottom: 18 }}>
-        <div className="card card-pad">
-          <div className="h2" style={{ marginBottom: 14 }}>اتجاه المبالغ المحصّلة (شهريًا)</div>
-          {monthly.length ? <AreaChart data={monthly} height={240} formatY={v => `${v}K`} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا بيانات ضمن الفترة المحددة.</div>}
-        </div>
-        <div className="card card-pad">
-          <div className="h2" style={{ marginBottom: 14 }}>توزيع طرق الدفع</div>
-          {methodData.length ? <DonutChart data={methodData} size={180} centerLabel="محصّل" centerValue={fmtK(collected)} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا بيانات.</div>}
-        </div>
-      </div>
-
-      <ReportTable columns={columns} rows={filtered} page={page} setPage={setPage} empty="لا فواتير ضمن عوامل التصفية الحالية." />
-    </div>
+  const daySessions = React.useMemo(
+    () => finSessionsInRange(day, day, provider, patientById),
+    [day, provider, patientById, DATA.sessions]
   );
-}
 
-// ── Medical report (treatment sessions / patients) ────────────
-function MedicalReport() {
-  window.useDataVersion && window.useDataVersion();
-  const { f, set, page, setPage } = useReportState();
-  const opts = useReportOpts();
-  const show = { therapist: true, doctor: true, patient: true };
-
-  // Patient lookup so each session can surface its diagnosis + doctor.
-  const patientById = React.useMemo(() => {
-    const m = {}; (DATA.patients || []).forEach(p => { m[p.id || p.patient_id] = p; }); return m;
-  }, [DATA.patients]);
-
-  // One row per treatment session, from the Supabase-hydrated sessions table.
-  const rows = React.useMemo(() => (DATA.sessions || []).map(s => {
+  const rows = React.useMemo(() => daySessions.map(s => {
     const p = patientById[s.patient_id] || {};
+    const sub = subByPatient[s.patient_id] || {};
+    const amount = Number(sub.price) || 0;
+    const paid = Number(sub.paid) || 0;
     return {
       id: s.id || s.session_id,
       date: String(s.date || s.created_at || "").slice(0, 10),
       patient: s.patient || p.name || "—",
-      patient_id: s.patient_id || null,
-      therapist: s.therapist || "—",
-      therapist_id: s.therapist_id || null,
-      doctor: p.dr || "—",
-      diagnosis: p.diag || p.diagnosis || "—",
+      provider: finProviderOf(s, patientById),
       session: s.session ?? s.session_number ?? 0,
-      pain: s.pain ?? s.pain_score ?? 0,
-      notes: (s.notes || "").toString().slice(0, 120),
+      package: sub.package_name || "—",
+      amount, paid, outstanding: Math.max(0, amount - paid),
+      method: methodByPatient[s.patient_id] || "—",
     };
-  }), [DATA.sessions, patientById]);
+  }).sort((a, b) => (Number(b.session) || 0) - (Number(a.session) || 0)),
+  [daySessions, patientById, subByPatient, methodByPatient]);
 
-  const q = f.q.trim().toLowerCase();
-  const filtered = React.useMemo(() => rows.filter(r =>
-    reportInRange(r.date, f.from, f.to) &&
-    (f.therapist === "all" || r.therapist === f.therapist) &&
-    (f.doctor === "all" || r.doctor === f.doctor) &&
-    (f.patient === "all" || r.patient_id === f.patient) &&
-    (!q || [r.patient, r.therapist, r.doctor, r.diagnosis, r.notes].some(x => String(x || "").toLowerCase().includes(q)))
-  ).sort((a, b) => String(b.date).localeCompare(String(a.date))), [rows, f.from, f.to, f.therapist, f.doctor, f.patient, q]);
-
-  const distinctPatients = new Set(filtered.map(r => r.patient_id).filter(Boolean)).size;
-  const totalSessions = filtered.length;
-  const avgPain = filtered.length ? (filtered.reduce((s, r) => s + (Number(r.pain) || 0), 0) / filtered.length).toFixed(1) : "0";
-  const avgPer = distinctPatients ? (totalSessions / distinctPatients).toFixed(1) : "0";
-
-  // Diagnosis mix (from the patients touched in the filtered sessions).
-  const buckets = [
-    { label: "أسفل الظهر / القطنية", re: /ظهر|قطن|غضروف|نسا/, color: "#7BBDE8" },
-    { label: "الركبة", re: /ركبة|رباط|رضف/, color: "#3A7FB5" },
-    { label: "الكتف", re: /كتف/, color: "#7E6BD3" },
-    { label: "الرقبة / العنقية", re: /رقبة|عنق/, color: "#3FA984" },
-  ];
-  const counts = buckets.map(b => ({ ...b, v: 0 })); let other = 0;
-  const seen = new Set();
-  filtered.forEach(r => {
-    if (!r.patient_id || seen.has(r.patient_id)) return;
-    seen.add(r.patient_id);
-    const hit = counts.find(b => b.re.test(r.diagnosis || ""));
-    if (hit) hit.v += 1; else other += 1;
-  });
-  const diagData = counts.filter(b => b.v > 0).map(({ label, v, color }) => ({ label, v, color }));
-  if (other > 0) diagData.push({ label: "أخرى", v: other, color: "#BDD8E9" });
-
-  // Cohort pain trend: average pain per session number across filtered rows.
-  const byNum = {};
-  filtered.forEach(s => { const n = s.session; if (!n) return; (byNum[n] = byNum[n] || []).push(Number(s.pain) || 0); });
-  const cohort = Object.keys(byNum).map(Number).sort((a, b) => a - b).slice(0, 12)
-    .map(n => ({ label: `ج${n}`, v: byNum[n].reduce((s, v) => s + v, 0) / byNum[n].length }));
+  const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.paymentHistory, DATA.payments]);
+  const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
+  const dayExpenses = React.useMemo(
+    () => (DATA.expenses || [])
+      .filter(e => reportInRange(e.date || e.created_at, day, day) && e.status !== "deleted")
+      .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""))),
+    [day, DATA.expenses]
+  );
+  const byProvider = React.useMemo(() => finSessionsByProvider(daySessions, patientById), [daySessions, patientById]);
 
   const columns = [
     { key: "date", label: "التاريخ", type: "date", width: 12 },
-    { key: "patient", label: "المريض", type: "text", width: 20 },
-    { key: "therapist", label: "الأخصائي", type: "text", width: 18 },
-    { key: "doctor", label: "الطبيب", type: "text", width: 16 },
-    { key: "session", label: "رقم الجلسة", type: "number", width: 10 },
-    { key: "pain", label: "مستوى الألم", type: "number", width: 10 },
-    { key: "notes", label: "ملاحظات", type: "text", width: 30 },
+    { key: "patient", label: "المريض", type: "text", width: 18 },
+    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 16 },
+    { key: "session", label: "رقم الجلسة", type: "number", width: 9, render: r => r.session ? `جلسة ${r.session}` : "—" },
+    { key: "package", label: "الباقة", type: "text", width: 14 },
+    { key: "amount", label: "مبلغ الباقة", type: "currency", total: true, width: 12 },
+    { key: "paid", label: "المدفوع", type: "currency", total: true, width: 12 },
+    { key: "outstanding", label: "المتبقي", type: "currency", total: true, width: 12 },
+    { key: "method", label: "طريقة الدفع", type: "text", width: 12 },
   ];
+
   function doExport() {
     const ok = exportReportExcel({
-      filename: `تقرير-طبي-${reportToday()}.xlsx`, sheetName: "التقرير الطبي",
-      title: "التقرير الطبي", filters: reportActiveFilters(f, show, opts), columns, rows: filtered,
+      filename: `تقرير-يومي-${day}.xlsx`, sheetName: "التقرير اليومي",
+      title: "التقرير المالي اليومي",
+      filters: [{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])],
+      columns, rows,
     });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${filtered.length} صفًا إلى Excel`, "success");
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
   }
 
   return (
     <div>
-      <ReportFilterBar f={f} set={set} opts={opts} show={show} onExport={doExport} searchPlaceholder="بحث بالمريض أو التشخيص…" />
+      <div className="card card-pad" style={{ marginBottom: 18 }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ minWidth: 160 }}>
+            <div className="label">اليوم</div>
+            <input type="date" className="input" value={day} max={reportToday()} onChange={e => setDay(e.target.value || reportToday())} />
+          </div>
+          <FinProviderSelect value={provider} onChange={setProvider} providers={providers} />
+          <div style={{ flex: 1 }} />
+          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+        </div>
+      </div>
 
       <div className="grid-4" style={{ marginBottom: 18 }}>
-        <StatCard label="مرضى تحت العلاج" value={String(distinctPatients)} accent="#7BBDE8" icon={<I.Users size={15} />} />
-        <StatCard label="عدد الجلسات" value={totalSessions.toLocaleString()} accent="#3A7FB5" icon={<I.Activity size={15} />} />
-        <StatCard label="متوسط الجلسات لكل مريض" value={avgPer} accent="#7E6BD3" icon={<I.Chart size={15} />} />
-        <StatCard label="متوسط مستوى الألم" value={avgPain} accent="#D49044" icon={<I.Heart size={15} />} />
+        <StatCard label="جلسات اليوم" value={daySessions.length.toLocaleString()} accent="#3A7FB5" icon={<I.Activity size={15} />} />
+        <StatCard label="إجمالي الواردات" value={finFmtK(income)} accent="#3FA984" icon={<I.Dollar size={15} />} />
+        <StatCard label="إجمالي المصروفات" value={finFmtK(expenses)} accent="#D49044" icon={<I.CreditCard size={15} />} />
+        <StatCard label="صافي اليوم" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
       </div>
 
-      <div className="rgrid c-lg" style={{ "--gtc": "1fr 1fr", marginBottom: 18 }}>
-        <div className="card card-pad">
-          <div className="h2" style={{ marginBottom: 18 }}>توزيع التشخيصات</div>
-          {diagData.length ? <DonutChart data={diagData} size={180} centerLabel="مريض" centerValue={String(distinctPatients)} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا بيانات ضمن الفترة المحددة.</div>}
+      {byProvider.length > 0 && (
+        <div className="card card-pad" style={{ marginBottom: 18 }}>
+          <div className="h2" style={{ marginBottom: 12 }}>عدد الجلسات حسب الطبيب / الأخصائي (اليوم)</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {byProvider.map(r => (
+              <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--ink-50)", border: "1px solid var(--ink-200)", borderRadius: 999, padding: "6px 12px", fontSize: 12.5 }}>
+                <span style={{ fontWeight: 500 }}>{r.provider}</span>
+                <span className="mono" style={{ fontWeight: 600, color: "var(--blue-700)" }}>{r.sessions}</span>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="card card-pad">
-          <div className="h2" style={{ marginBottom: 6 }}>تقدّم العلاج · متوسط الألم</div>
-          <div className="muted" style={{ fontSize: 12.5, marginBottom: 14 }}>متوسط مستوى الألم حسب رقم الجلسة</div>
-          {cohort.length ? <AreaChart data={cohort} height={200} color="#3FA984" fill="rgba(63,169,132,.16)" formatY={v => Number(v).toFixed(1)} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا جلسات ضمن الفترة المحددة.</div>}
-        </div>
+      )}
+
+      <FinSourceBreakdown from={day} to={day} />
+
+      <div style={{ marginBottom: 18 }}>
+        <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty="لا جلسات في هذا اليوم ضمن عوامل التصفية." />
       </div>
 
-      <ReportTable columns={columns} rows={filtered} page={page} setPage={setPage} empty="لا جلسات ضمن عوامل التصفية الحالية." />
+      <div className="card card-pad">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <div className="h2">مصروفات / مدفوعات اليوم</div>
+          <span className="badge b-amber">{dayExpenses.length}</span>
+        </div>
+        {dayExpenses.length === 0 ? (
+          <div className="muted" style={{ fontSize: 13, padding: "20px 0", textAlign: "center" }}>لا مصروفات مسجّلة في هذا اليوم.</div>
+        ) : (
+          <div className="tbl-scroll">
+            <table className="tbl">
+              <thead><tr><th>الشيء المشترى / الالتزام</th><th>طريقة الدفع</th><th>بواسطة</th><th style={{ textAlign: "start" }}>المبلغ</th></tr></thead>
+              <tbody>
+                {dayExpenses.map(e => (
+                  <tr key={e.id || e.expense_id}>
+                    <td>{e.item || "—"}</td>
+                    <td>{e.method || "—"}</td>
+                    <td style={{ fontSize: 12.5 }}>{e.created_by_name || "—"}</td>
+                    <td className="mono tnum">EGP {(Number(e.amount) || 0).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-// ── Operational report (appointments / attendance / rooms) ────
-function OperationalReport() {
-  window.useDataVersion && window.useDataVersion();
-  const { f, set, page, setPage } = useReportState();
-  const opts = useReportOpts();
-  const show = { therapist: true, doctor: true, patient: true };
+// Distinct years present in the data (for the month/year pickers).
+function finYearOptions() {
+  const years = new Set();
+  const push = (d) => { const y = parseInt(String(d || "").slice(0, 4), 10); if (y) years.add(y); };
+  (DATA.sessions || []).forEach(s => push(s.date || s.created_at));
+  (DATA.paymentHistory || []).forEach(p => push(p.date || p.created_at));
+  (DATA.payments || []).forEach(p => push(p.date || p.created_at));
+  (DATA.expenses || []).forEach(e => push(e.date || e.created_at));
+  years.add(new Date().getFullYear());
+  return Array.from(years).sort((a, b) => b - a);
+}
 
-  // One row per booked appointment, from the Supabase-hydrated appts table.
-  const rows = React.useMemo(() => (DATA.appts || [])
-    .filter(a => a.status !== "متاح")
-    .map(a => ({
-      id: a.id || a.booking_id,
-      date: String(a.date || "").slice(0, 10),
-      time: a.time || "—",
-      patient: a.patient || "—",
-      patient_id: a.pid || a.patient_id || null,
-      therapist: a.th || "—",
-      doctor: a.dr || "—",
-      room: a.room || "—",
-      type: a.type || "—",
-      status: a.status || "—",
-    })), [DATA.appts]);
+// Shared body for the monthly + yearly reports: income / expenses / net /
+// total-sessions stat cards, an optional per-month sessions bar chart, and a
+// per-provider session-count table with Excel export.
+function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fileBase, titleAr, filterSummary }) {
+  const [page, setPage] = React.useState(1);
+  React.useEffect(() => { setPage(1); }, [from, to, provider]);
 
-  const q = f.q.trim().toLowerCase();
-  const filtered = React.useMemo(() => rows.filter(r =>
-    reportInRange(r.date, f.from, f.to) &&
-    (f.therapist === "all" || r.therapist === f.therapist) &&
-    (f.doctor === "all" || r.doctor === f.doctor) &&
-    (f.patient === "all" || r.patient_id === f.patient) &&
-    (!q || [r.patient, r.therapist, r.doctor, r.room, r.type, r.status].some(x => String(x || "").toLowerCase().includes(q)))
-  ).sort((a, b) => (String(b.date) + b.time).localeCompare(String(a.date) + a.time)), [rows, f.from, f.to, f.therapist, f.doctor, f.patient, q]);
+  const sessions   = finSessionsInRange(from, to, provider, patientById);
+  const income     = finIncomeInRange(from, to);
+  const expenses   = finExpensesInRange(from, to);
+  const byProvider = finSessionsByProvider(finSessionsInRange(from, to, "all", patientById), patientById);
 
-  const booked = filtered.length;
-  const completed = filtered.filter(a => a.status === "مكتمل").length;
-  const noShow = filtered.filter(a => a.status === "لم يحضر").length;
-  const attended = filtered.filter(a => a.status === "مكتمل" || a.status === "قيد التنفيذ").length;
-  const attendRate = booked ? Math.round(attended / booked * 100) : 0;
-  const noShowRate = booked ? (noShow / booked * 100).toFixed(1) : "0";
-  const completedRate = booked ? Math.round(completed / booked * 100) : 0;
-
-  const wd = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
-  const byDay = wd.map(l => ({ label: l, v: 0, color: "#7BBDE8" }));
-  filtered.forEach(a => { if (a.date) { const d = new Date(a.date); if (!isNaN(d)) byDay[d.getDay()].v += 1; } });
-  const byHourMap = {};
-  filtered.forEach(a => { const h = parseInt(String(a.time || "").split(":")[0], 10); if (Number.isFinite(h)) byHourMap[h] = (byHourMap[h] || 0) + 1; });
-  const byHour = Object.keys(byHourMap).map(Number).sort((a, b) => a - b).map(h => ({ label: `${h}:00`, v: byHourMap[h] }));
+  let monthly = null;
+  if (perMonth) {
+    const counts = new Array(12).fill(0);
+    finSessionsInRange(from, to, provider, patientById).forEach(s => {
+      const m = parseInt(String(s.date || s.created_at || "").slice(5, 7), 10);
+      if (m >= 1 && m <= 12) counts[m - 1]++;
+    });
+    monthly = counts.map((v, i) => ({ label: AR_MONTHS[i].slice(0, 3), v, color: "#7BBDE8" }));
+  }
 
   const columns = [
-    { key: "date", label: "التاريخ", type: "date", width: 12 },
-    { key: "time", label: "الوقت", type: "text", width: 8 },
-    { key: "patient", label: "المريض", type: "text", width: 20 },
-    { key: "therapist", label: "الأخصائي", type: "text", width: 18 },
-    { key: "doctor", label: "الطبيب", type: "text", width: 16 },
-    { key: "room", label: "الغرفة", type: "text", width: 10 },
-    { key: "type", label: "النوع", type: "text", width: 14 },
-    { key: "status", label: "الحالة", type: "text", width: 12 },
+    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 40 },
+    { key: "sessions", label: "عدد الجلسات", type: "number", total: true, width: 20 },
   ];
   function doExport() {
     const ok = exportReportExcel({
-      filename: `تقرير-تشغيلي-${reportToday()}.xlsx`, sheetName: "التقرير التشغيلي",
-      title: "التقرير التشغيلي", filters: reportActiveFilters(f, show, opts), columns, rows: filtered,
+      filename: `${fileBase}.xlsx`, sheetName: titleAr, title: titleAr,
+      filters: filterSummary, columns, rows: byProvider,
     });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${filtered.length} صفًا إلى Excel`, "success");
+    if (ok && window.showToast) window.showToast(`تم تصدير ${byProvider.length} صفًا إلى Excel`, "success");
   }
 
   return (
     <div>
-      <ReportFilterBar f={f} set={set} opts={opts} show={show} onExport={doExport} searchPlaceholder="بحث بالمريض أو الغرفة…" />
-
       <div className="grid-4" style={{ marginBottom: 18 }}>
-        <StatCard label="مواعيد مسجلة" value={booked.toLocaleString()} accent="#7BBDE8" icon={<I.Calendar size={15} />} />
-        <StatCard label="معدّل الحضور" value={`${attendRate}%`} accent="#3FA984" icon={<I.Check size={15} />} />
-        <StatCard label="معدل عدم الحضور" value={`${noShowRate}%`} accent="#D49044" icon={<I.X size={15} />} />
-        <StatCard label="نسبة الإكمال" value={`${completedRate}%`} accent="#7E6BD3" icon={<I.Activity size={15} />} />
+        <StatCard label="إجمالي الواردات" value={finFmtK(income)} accent="#3FA984" icon={<I.Dollar size={15} />} />
+        <StatCard label="إجمالي المصروفات" value={finFmtK(expenses)} accent="#D49044" icon={<I.CreditCard size={15} />} />
+        <StatCard label="صافي الفترة" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
+        <StatCard label="إجمالي الجلسات" value={sessions.length.toLocaleString()} accent="#3A7FB5" icon={<I.Activity size={15} />} />
       </div>
 
-      <div className="rgrid c-lg" style={{ "--gtc": "1fr 1fr", marginBottom: 18 }}>
-        <div className="card card-pad">
-          <div className="h2" style={{ marginBottom: 14 }}>المواعيد حسب يوم الأسبوع</div>
-          {byDay.some(d => d.v > 0) ? <BarChart data={byDay} height={220} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا مواعيد ضمن الفترة المحددة.</div>}
+      {perMonth && monthly && (
+        <div className="card card-pad" style={{ marginBottom: 18 }}>
+          <div className="h2" style={{ marginBottom: 14 }}>الجلسات حسب الشهر</div>
+          {monthly.some(m => m.v > 0) ? <BarChart data={monthly} height={220} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا جلسات ضمن الفترة المحددة.</div>}
         </div>
-        <div className="card card-pad">
-          <div className="h2" style={{ marginBottom: 14 }}>المواعيد حسب الساعة</div>
-          {byHour.length ? <AreaChart data={byHour} height={220} /> : <div className="muted" style={{ fontSize: 13, padding: "40px 0", textAlign: "center" }}>لا مواعيد ضمن الفترة المحددة.</div>}
+      )}
+
+      <FinSourceBreakdown from={from} to={to} />
+
+      <div className="card card-pad">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+          <div className="h2">عدد الجلسات حسب الطبيب / الأخصائي</div>
+          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+        </div>
+        <ReportTable columns={columns} rows={byProvider} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
+      </div>
+    </div>
+  );
+}
+
+// ── Monthly financial report ──────────────────────────────────
+function MonthlyFinancialReport() {
+  window.useDataVersion && window.useDataVersion();
+  const now = new Date();
+  const [month, setMonth] = React.useState(now.getMonth() + 1);
+  const [year, setYear] = React.useState(now.getFullYear());
+  const [provider, setProvider] = React.useState("all");
+
+  const patientById = React.useMemo(finPatientIndex, [DATA.patients]);
+  const providers   = React.useMemo(() => finProviderList(patientById), [patientById, DATA.sessions, DATA.therapists, DATA.doctors]);
+  const years       = React.useMemo(finYearOptions, [DATA.sessions, DATA.paymentHistory, DATA.payments, DATA.expenses]);
+
+  const mm = String(month).padStart(2, "0");
+  const from = `${year}-${mm}-01`;
+  const lastDay = new Date(year, month, 0).getDate();
+  const to = `${year}-${mm}-${String(lastDay).padStart(2, "0")}`;
+
+  return (
+    <div>
+      <div className="card card-pad" style={{ marginBottom: 18 }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ minWidth: 150 }}>
+            <div className="label">الشهر</div>
+            <select className="input" value={month} onChange={e => setMonth(Number(e.target.value))}>
+              {AR_MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
+            </select>
+          </div>
+          <div style={{ minWidth: 120 }}>
+            <div className="label">السنة</div>
+            <select className="input" value={year} onChange={e => setYear(Number(e.target.value))}>
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          <FinProviderSelect value={provider} onChange={setProvider} providers={providers} />
         </div>
       </div>
+      <PeriodFinancialSummary
+        from={from} to={to} provider={provider} patientById={patientById} perMonth={false}
+        fileBase={`تقرير-شهري-${year}-${mm}`} titleAr={`التقرير الشهري — ${AR_MONTHS[month - 1]} ${year}`}
+        filterSummary={[{ label: "الشهر", value: `${AR_MONTHS[month - 1]} ${year}` }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
+      />
+    </div>
+  );
+}
 
-      <ReportTable columns={columns} rows={filtered} page={page} setPage={setPage} empty="لا مواعيد ضمن عوامل التصفية الحالية." />
+// ── Yearly financial report ───────────────────────────────────
+function YearlyFinancialReport() {
+  window.useDataVersion && window.useDataVersion();
+  const now = new Date();
+  const [year, setYear] = React.useState(now.getFullYear());
+  const [provider, setProvider] = React.useState("all");
+
+  const patientById = React.useMemo(finPatientIndex, [DATA.patients]);
+  const providers   = React.useMemo(() => finProviderList(patientById), [patientById, DATA.sessions, DATA.therapists, DATA.doctors]);
+  const years       = React.useMemo(finYearOptions, [DATA.sessions, DATA.paymentHistory, DATA.payments, DATA.expenses]);
+
+  const from = `${year}-01-01`, to = `${year}-12-31`;
+
+  return (
+    <div>
+      <div className="card card-pad" style={{ marginBottom: 18 }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ minWidth: 120 }}>
+            <div className="label">السنة</div>
+            <select className="input" value={year} onChange={e => setYear(Number(e.target.value))}>
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          <FinProviderSelect value={provider} onChange={setProvider} providers={providers} />
+        </div>
+      </div>
+      <PeriodFinancialSummary
+        from={from} to={to} provider={provider} patientById={patientById} perMonth={true}
+        fileBase={`تقرير-سنوي-${year}`} titleAr={`التقرير السنوي — ${year}`}
+        filterSummary={[{ label: "السنة", value: String(year) }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
+      />
     </div>
   );
 }

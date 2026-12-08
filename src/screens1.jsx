@@ -2133,6 +2133,7 @@ function PatientAdd({ onCancel, onSave }) {
     created_at: new Date().toISOString().slice(0,10),
     name: "", phone: "", email: "", age: "", gender: "Female",
     occupation: "", marital: "أعزب", address: "",
+    source: "", package_id: "",
     diagnosis: "", complaint: "", chronic: "", surgeries: "",
     allergies: "", meds: "", smoking: "أبدًا", activity: "متوسط",
   });
@@ -2162,9 +2163,13 @@ function PatientAdd({ onCancel, onSave }) {
         name: form.name,
         phone: form.phone,
         age: form.age ? Number(form.age) : null,
-        gender: form.gender,
+        // DB check constraint allows only 'M'/'F'; the wizard labels are
+        // Female/Male, so map before persisting (otherwise the insert is
+        // rejected and the patient — with their source/package — is lost).
+        gender: form.gender === "Male" ? "M" : form.gender === "Female" ? "F" : (form.gender || null),
         diagnosis: form.diagnosis,
         notes: form.complaint || "",
+        source: form.source || null,
         created_at: form.created_at,
         // UI-only fields ignored by the whitelist but useful for local seed:
         diag: form.diagnosis,
@@ -2172,6 +2177,30 @@ function PatientAdd({ onCancel, onSave }) {
         remain: 10,
       };
       if (window.KineticData) await window.KineticData.upsert("patients", row);
+
+      // If a package was chosen on the form, open a subscription for it so
+      // the patient's package (price / sessions / balance) is on record and
+      // feeds the financial reports.
+      const pkg = form.package_id
+        ? (DATA.packages || []).find(p => (p.id) === form.package_id)
+        : null;
+      if (pkg && window.KineticData) {
+        try {
+          await window.KineticData.upsert("subscriptions", {
+            subscription_id: "SUB-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+            patient_id: form.patient_id,
+            package_id: pkg.id,
+            package_name: pkg.name,
+            total_sessions: Number(pkg.sessions) || 0,
+            used_sessions: 0,
+            price: Number(pkg.price) || 0,
+            paid: 0,
+            status: "active",
+            created_at: form.created_at,
+          });
+        } catch (e) { console.warn("create subscription failed", e); }
+      }
+
       if (window.showToast) window.showToast("تم إنشاء المريض", "success");
       onSave && onSave(row);
     } catch (e) {
@@ -2244,7 +2273,13 @@ function Field({ label, children, hint, span = 1, required }) {
     </div>
   );
 }
+// How the clinic heard about the patient — drives the acquisition-source
+// breakdown in the financial reports. Shared so other screens can reuse it.
+const PATIENT_SOURCES = ["جوجل آدز","أصدقاء","عميل سابق","تيك توك","إنستغرام","فيسبوك","تحويل طبيب"];
+window.PATIENT_SOURCES = PATIENT_SOURCES;
+
 function FormPersonal({ form, setField }) {
+  const activePackages = (DATA.packages || []).filter(p => p.active !== false);
   return (
     <div>
       <div className="h3" style={{marginBottom:14}}>البيانات الشخصية</div>
@@ -2267,6 +2302,18 @@ function FormPersonal({ form, setField }) {
           <select className="input" value={form.marital} onChange={e=>setField("marital", e.target.value)}><option>أعزب</option><option>متزوج</option><option>أخرى</option></select>
         </Field>
         <Field label="العنوان" span={2}><input className="input" placeholder="الشارع، الحي، المدينة" value={form.address} onChange={e=>setField("address", e.target.value)}/></Field>
+        <Field label="كيف عرفت عنّا؟" hint="يُستخدم في تقارير مصادر المرضى">
+          <select className="input" value={form.source} onChange={e=>setField("source", e.target.value)}>
+            <option value="">— اختر المصدر —</option>
+            {PATIENT_SOURCES.map(s=> <option key={s} value={s}>{s}</option>)}
+          </select>
+        </Field>
+        <Field label="الباقة" hint={activePackages.length ? "اختر من الباقات المفعّلة" : "لا توجد باقات مفعّلة — أضِفها من صفحة الباقات"}>
+          <select className="input" value={form.package_id} onChange={e=>setField("package_id", e.target.value)}>
+            <option value="">— بدون باقة —</option>
+            {activePackages.map(p=> <option key={p.id} value={p.id}>{p.name} — {p.sessions} جلسة · EGP {Number(p.price||0).toLocaleString()}</option>)}
+          </select>
+        </Field>
       </div>
     </div>
   );
