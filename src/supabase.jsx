@@ -863,7 +863,7 @@ const DATA_TABLES = {
                 cols: ["patient_id","name","phone","age","gender","diagnosis","notes","therapist_id","created_at",
                        "medical_file_no","national_id","whatsapp","email","date_of_birth","address","occupation",
                        "emergency_name","emergency_phone","doctor_id","medical_history","allergies","medications",
-                       "insurance_info","status","updated_at"] },
+                       "insurance_info","status","source","updated_at"] },
   appts:      { key: "bookings",   pk: "booking_id",  ls: "kinetic.bookings",
                 cols: ["booking_id","patient_id","therapist_id","doctor_id","department_id","date","time","status","notes","created_at"] },
   schedules:  { key: "patient_schedules", pk: "schedule_id", ls: "kinetic.patient_schedules",
@@ -898,6 +898,9 @@ const DATA_TABLES = {
                 cols: ["id","name","phone","email","notes","active","auth_uid","created_at","updated_at"] },
   packages:   { key: "packages",   pk: "id",          ls: "kinetic.packages",
                 cols: ["id","name","sessions","price","active","popular","color","sold"] },
+  expenses:   { key: "expenses",   pk: "expense_id",  ls: "kinetic.expenses",
+                cols: ["expense_id","amount","item","category","method","notes","date",
+                       "created_by","created_by_name","status","created_at"] },
   campaigns:  { key: "campaigns",  pk: "id",          ls: "kinetic.campaigns",
                 cols: ["id","name","audience","sent","read","replied","status","template","schedule","best"] },
   treatmentMethods: { key: "treatment_methods", pk: "method_id", ls: "kinetic.tx_methods",
@@ -1136,6 +1139,16 @@ function normalizeDomainData(D) {
     category: m.category ?? "",
     status: m.status ?? "active",
     duration_minutes: m.duration_minutes != null ? Number(m.duration_minutes) : null,
+  }));
+  D.expenses = (D.expenses || []).map(e => ({
+    ...e,
+    id: e.expense_id ?? e.id,
+    amount: Number(e.amount) || 0,
+    item: e.item ?? "",
+    method: e.method ?? "—",
+    date: e.date ?? String(e.created_at || "").slice(0, 10),
+    created_by_name: e.created_by_name ?? "—",
+    status: e.status ?? "active",
   }));
 }
 window.normalizeDomainData = normalizeDomainData;

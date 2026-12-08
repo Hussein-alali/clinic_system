@@ -92,6 +92,7 @@ window.DATA = {
   receptionists: [], schedules: [],
   packages: [], payments: [], campaigns: [], sessions: [],
   paymentHistory: [], subscriptions: [], treatmentMethods: [],
+  expenses: [],
 };
 
 // ── Reactive data hook ─────────────────────────────────────────
