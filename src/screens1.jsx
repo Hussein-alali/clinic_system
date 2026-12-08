@@ -2163,7 +2163,10 @@ function PatientAdd({ onCancel, onSave }) {
         name: form.name,
         phone: form.phone,
         age: form.age ? Number(form.age) : null,
-        gender: form.gender,
+        // DB check constraint allows only 'M'/'F'; the wizard labels are
+        // Female/Male, so map before persisting (otherwise the insert is
+        // rejected and the patient — with their source/package — is lost).
+        gender: form.gender === "Male" ? "M" : form.gender === "Female" ? "F" : (form.gender || null),
         diagnosis: form.diagnosis,
         notes: form.complaint || "",
         source: form.source || null,
