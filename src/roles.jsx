@@ -20,7 +20,7 @@ const ROLE_ROUTES = {
   "مدير":          ["dashboard","patients","appointments","treatments","sessions","payments","packages","campaigns","reports","settings"],
   "موظف استقبال":  ["dashboard","appointments","patients","payments","reports"],
   "طبيب":          ["dashboard","patients","appointments","treatments","sessions","reports","settings"],
-  "الأخصائي":       ["dashboard","appointments","sessions","patients"],
+  "الأخصائي":       ["dashboard","sessions","patients"],
 };
 
 // Tailored label for each role's home tab.
@@ -446,7 +446,7 @@ function TherapistDashboard({ go, user }){
         <div className="card card-pad">
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
             <div><div className="h2">جدولي اليوم</div><div className="muted" style={{fontSize:12.5,marginTop:2}}>اضغط لبدء الجلسة وتسجيل الملاحظات</div></div>
-            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("appointments")}>التقويم <I.ArrowRight size={12}/></button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("sessions")}>جلسات اليوم <I.ArrowRight size={12}/></button>
           </div>
           <div style={{display:"flex",flexDirection:"column",gap:8}}>
             {myAppts.map(a=>(

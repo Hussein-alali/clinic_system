@@ -44,6 +44,20 @@ function sessionTherapistId(plan){
     || (window.ME && ((DATA.therapists || []).find(t => t.name === window.ME.match) || {}).id)
     || (window.ME && window.ME.match) || null;
 }
+// Who actually RUNS the session (credited in reports), as opposed to the
+// patient's primary therapist on the plan. When a therapist is logged in we
+// credit them (covers substitutes running a colleague's patient under
+// نيابة); otherwise fall back to the booking's therapist, then the plan's.
+function actingTherapistId(plan, appt){
+  const me = window.ME;
+  if (me && me.scope === "therapist") {
+    const t = (DATA.therapists || []).find(x => x.name === me.match);
+    if (t) return t.id;
+    if (me.match) return me.match;
+  }
+  if (appt && appt.therapist_id) return appt.therapist_id;
+  return sessionTherapistId(plan);
+}
 
 // ── ConcurrentSessions ────────────────────────────────────────
 function ConcurrentSessions(){
@@ -58,6 +72,10 @@ function ConcurrentSessions(){
   const [now, setNow] = React.useState(Date.now());
   const [picker, setPicker] = React.useState(false);
   const [starting, setStarting] = React.useState(null); // patient_id being loaded
+  const [pickerQ, setPickerQ] = React.useState("");     // patient search in the picker
+  const [subOpen, setSubOpen] = React.useState(false);  // نيابة (substitute) modal
+  const me = window.ME || {};
+  const canSubstitute = me.scope === "all" || me.scope === "reception"; // admin/reception only
 
   // Rebuild cards for DB rows that are in progress but not on screen —
   // this is what makes running sessions survive navigation/refresh.
@@ -194,7 +212,7 @@ function ConcurrentSessions(){
       window.KineticData.upsert("sessions", {
         session_id: id,
         patient_id: pid,
-        therapist_id: sessionTherapistId(plan),
+        therapist_id: actingTherapistId(plan, appt),
         treatment_id: plan ? plan.treatment_id : null,
         booking_id: appt ? (appt.booking_id || appt.id) : null,
         date: startedAt.slice(0, 10),
@@ -270,6 +288,12 @@ function ConcurrentSessions(){
   const walkIns = (window.scopePatients ? window.scopePatients(DATA.patients || []) : (DATA.patients || []))
     .filter(p => !activeIds.has(p.patient_id || p.id) && !apptPids.has(p.patient_id || p.id));
 
+  // Search-filtered copies for the picker modal (type a name instead of
+  // scrolling the whole caseload).
+  const __pq = pickerQ.trim().toLowerCase();
+  const pickerApptChoices = __pq ? apptChoices.filter(x => String(x.p.name || "").toLowerCase().includes(__pq)) : apptChoices;
+  const pickerWalkIns = __pq ? walkIns.filter(p => String(p.name || "").toLowerCase().includes(__pq)) : walkIns;
+
   const runningCount = sessions.filter(s=>!s.paused).length;
 
   return (
@@ -284,7 +308,43 @@ function ConcurrentSessions(){
           <div style={{fontSize:13.5,fontWeight:600}}>{sessions.length} جلسات نشطة في نفس الوقت</div>
           <div className="muted" style={{fontSize:12}}>{runningCount} مؤقّت يعمل الآن بالتوازي · كل جلسة تُحمَّل تلقائيًا من خطة علاج المريض.</div>
         </div>
+        {canSubstitute && (
+          <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
+        )}
         <button className="btn btn-blue" onClick={()=>setPicker(true)}><I.Plus size={14}/> بدء جلسة</button>
+      </div>
+
+      {/* Today's appointments — quick "start session" list, scoped to the
+          logged-in therapist (admin/reception see everyone's). This is the
+          therapist's main view now that the appointments page is hidden. */}
+      <div className="card card-pad" style={{marginBottom:18}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12,gap:10,flexWrap:"wrap"}}>
+          <div>
+            <div className="h2">جلسات اليوم</div>
+            <div className="muted" style={{fontSize:12.5,marginTop:2}}>المرضى اللي عندهم موعد اليوم — اضغط «بدء الجلسة»</div>
+          </div>
+          <span className="badge b-blue">{apptChoices.length}</span>
+        </div>
+        {apptChoices.length === 0 ? (
+          <div className="muted" style={{fontSize:13,padding:"18px 0",textAlign:"center"}}>لا مواعيد متبقية اليوم — كل مرضى اليوم في جلسات نشطة أو لا يوجد مواعيد.</div>
+        ) : (
+          <div style={{display:"flex",flexDirection:"column",gap:8}}>
+            {apptChoices.map(({a, p})=>(
+              <div key={a.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",border:"1px solid var(--ink-200)",borderRadius:12}}>
+                <button className="btn btn-blue" style={{fontSize:12,padding:"7px 12px",flexShrink:0}} disabled={starting===(p.patient_id||p.id)} onClick={()=>startSession(p, a)}>
+                  {starting===(p.patient_id||p.id) ? "تحميل…" : <><I.Plus size={12}/> بدء الجلسة</>}
+                </button>
+                <div style={{flex:1,minWidth:0,textAlign:"start"}}>
+                  <div style={{fontSize:13,fontWeight:600}}>{p.name}</div>
+                  <div className="muted" style={{fontSize:11.5,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                    <span className="mono">{a.time || ""}</span>{a.th ? ` · ${a.th}` : ""}{p.diag && p.diag !== "—" ? ` · ${p.diag}` : ""}
+                  </div>
+                </div>
+                <div className="av md" style={{flexShrink:0}}>{initials2(p.name)}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Active-session rail */}
@@ -348,13 +408,17 @@ function ConcurrentSessions(){
           </div>}
 
       {/* Patient picker: today's appointments first, then the caseload */}
-      <Modal open={picker} onClose={()=>setPicker(false)} title="بدء جلسة">
-        <div className="muted" style={{fontSize:12.5,marginBottom:14}}>
-          اختر المريض — تُحمَّل خطته العلاجية النشطة تلقائيًا (الأهداف، التمارين، طرق العلاج، رقم الجلسة).
+      <Modal open={picker} onClose={()=>{ setPicker(false); setPickerQ(""); }} title="بدء جلسة">
+        <div className="muted" style={{fontSize:12.5,marginBottom:12}}>
+          ابحث باسم المريض ثم اختره — تُحمَّل خطته العلاجية النشطة تلقائيًا (الأهداف، التمارين، طرق العلاج، رقم الجلسة).
+        </div>
+        <div style={{position:"relative",marginBottom:14}}>
+          <I.Search size={15} style={{position:"absolute",right:11,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
+          <input className="input" style={{paddingRight:34}} placeholder="اكتب اسم المريض…" value={pickerQ} onChange={e=>setPickerQ(e.target.value)} autoFocus/>
         </div>
         <div style={{display:"flex",flexDirection:"column",gap:8,maxHeight:380,overflowY:"auto"}}>
-          {apptChoices.length > 0 && <div className="label" style={{marginBottom:0}}>مواعيد اليوم</div>}
-          {apptChoices.map(({a, p})=>(
+          {pickerApptChoices.length > 0 && <div className="label" style={{marginBottom:0}}>مواعيد اليوم</div>}
+          {pickerApptChoices.map(({a, p})=>(
             <div key={a.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",border:"1px solid var(--ink-200)",borderRadius:12}}>
               <div className="av md">{initials2(p.name)}</div>
               <div style={{flex:1,minWidth:0}}>
@@ -368,8 +432,8 @@ function ConcurrentSessions(){
               </button>
             </div>
           ))}
-          {walkIns.length > 0 && <div className="label" style={{marginBottom:0,marginTop:apptChoices.length?8:0}}>كل المرضى</div>}
-          {walkIns.map(p=>(
+          {pickerWalkIns.length > 0 && <div className="label" style={{marginBottom:0,marginTop:pickerApptChoices.length?8:0}}>كل المرضى</div>}
+          {pickerWalkIns.map(p=>(
             <div key={p.patient_id || p.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",border:"1px solid var(--ink-200)",borderRadius:12}}>
               <div className="av md">{initials2(p.name)}</div>
               <div style={{flex:1,minWidth:0}}>
@@ -381,11 +445,13 @@ function ConcurrentSessions(){
               </button>
             </div>
           ))}
-          {apptChoices.length===0 && walkIns.length===0 && (
-            <div className="muted" style={{fontSize:13}}>كل مرضاك في جلسات نشطة بالفعل.</div>
+          {pickerApptChoices.length===0 && pickerWalkIns.length===0 && (
+            <div className="muted" style={{fontSize:13}}>{pickerQ.trim() ? "لا مريض بهذا الاسم." : "كل مرضاك في جلسات نشطة بالفعل."}</div>
           )}
         </div>
       </Modal>
+
+      {subOpen && <SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </div>
   );
 }
@@ -592,4 +658,94 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
   );
 }
 
-Object.assign(window, { ConcurrentSessions, SessionDetail });
+// ── SubstituteModal (نيابة) ────────────────────────────────────
+// Admin / reception tool: when a therapist is absent for the day, reassign
+// their TODAY bookings to a covering therapist — for today only. The
+// patient's primary therapist (on the patient record / plan) is untouched,
+// so they continue with their own therapist on other days. The covering
+// therapist then sees the patient under "جلسات اليوم" and records their own
+// diagnosis / notes when they start the session.
+function SubstituteModal({ onClose }){
+  window.useDataVersion && window.useDataVersion();
+  const todayIso = new Date().toISOString().slice(0,10);
+  const therapists = (DATA.therapists || []).filter(t => t.active !== false);
+  const [absentId, setAbsentId] = React.useState("");
+  const [subId, setSubId] = React.useState("");
+  const [busy, setBusy] = React.useState("");
+
+  const absent = therapists.find(t => t.id === absentId);
+  const sub = therapists.find(t => t.id === subId);
+
+  const DEAD = new Set(["متاح","ملغي","ملغى","cancelled","مكتمل"]);
+  const bookings = !absentId ? [] : (DATA.appts || []).filter(a => {
+    if (String(a.date||"").slice(0,10) !== todayIso) return false;
+    if (DEAD.has(a.status)) return false;
+    return (a.therapist_id === absentId) || (absent && a.th === absent.name);
+  });
+
+  async function transfer(a){
+    if (!sub) { window.showToast && window.showToast("اختر الأخصائي النائب", "error"); return; }
+    setBusy(a.booking_id || a.id);
+    try {
+      await window.KineticData.upsert("appts", {
+        booking_id: a.booking_id || a.id,
+        patient_id: a.patient_id || a.pid || null,
+        therapist_id: sub.id,
+        th: sub.name,
+        notes: ((a.notes || "") + ` [نيابة: ${sub.name} عن ${absent ? absent.name : ""} — ${todayIso}]`).trim(),
+      });
+      window.showToast && window.showToast(`تم تحويل ${a.patient || "المريض"} إلى ${sub.name} اليوم`, "success");
+    } catch (e) {
+      console.warn("substitute transfer failed", e);
+      window.showToast && window.showToast("تعذّر التحويل", "error");
+    } finally { setBusy(""); }
+  }
+  async function transferAll(){ for (const a of bookings.slice()) { await transfer(a); } }
+
+  return (
+    <Modal open onClose={onClose} title="نيابة عن أخصائي غائب" width={560}
+      footer={<>
+        <button className="btn btn-secondary" onClick={onClose}>إغلاق</button>
+        {bookings.length > 0 && sub && <button className="btn btn-blue" onClick={transferAll}><I.Users size={13}/> تحويل الكل إلى {sub.name}</button>}
+      </>}>
+      <div className="muted" style={{fontSize:12.5,marginBottom:14}}>
+        حوّل مواعيد اليوم للأخصائي الغائب إلى أخصائي نائب — لهذا اليوم فقط. يبقى المريض مرتبطًا بأخصائيه الأساسي في باقي الأيام.
+      </div>
+      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14,marginBottom:16}}>
+        <Field label="الأخصائي الغائب" required>
+          <select className="input" value={absentId} onChange={e=>setAbsentId(e.target.value)}>
+            <option value="">— اختر —</option>
+            {therapists.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+        <Field label="الأخصائي النائب" required>
+          <select className="input" value={subId} onChange={e=>setSubId(e.target.value)}>
+            <option value="">— اختر —</option>
+            {therapists.filter(t=>t.id!==absentId).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+      </div>
+      {absentId && (
+        bookings.length === 0
+          ? <div className="muted" style={{fontSize:13,padding:"16px 0",textAlign:"center"}}>لا مواعيد اليوم لهذا الأخصائي.</div>
+          : <div style={{display:"flex",flexDirection:"column",gap:8,maxHeight:320,overflowY:"auto"}}>
+              <div className="label" style={{marginBottom:0}}>مواعيد اليوم ({bookings.length})</div>
+              {bookings.map(a=>(
+                <div key={a.booking_id||a.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",border:"1px solid var(--ink-200)",borderRadius:12}}>
+                  <div className="av md">{initials2(a.patient)}</div>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontSize:13,fontWeight:500}}>{a.patient || "—"}</div>
+                    <div className="muted" style={{fontSize:11.5}}><span className="mono">{a.time||""}</span>{a.type?` · ${a.type}`:""}</div>
+                  </div>
+                  <button className="btn btn-blue" style={{fontSize:12,padding:"7px 12px"}} disabled={!sub || busy===(a.booking_id||a.id)} onClick={()=>transfer(a)}>
+                    {busy===(a.booking_id||a.id) ? "تحويل…" : "تحويل"}
+                  </button>
+                </div>
+              ))}
+            </div>
+      )}
+    </Modal>
+  );
+}
+
+Object.assign(window, { ConcurrentSessions, SessionDetail, SubstituteModal });
