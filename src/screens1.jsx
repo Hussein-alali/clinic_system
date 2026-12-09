@@ -1895,6 +1895,9 @@ function PatientDiagnoses({ p }) {
     </div>
   );
 }
+// Exposed for cross-file reuse (e.g. the in-session patient file in
+// multisession.jsx): the diagnosis field formatter + the read-only body map.
+Object.assign(window, { diagnosisFieldRows, BodyDiagramReadOnly, PatientDiagnoses });
 
 // Image thumbnail for a patient file. Resolves a short-lived signed URL
 // through window.getPatientFileUrl (R2 gateway, or Supabase signed URL in

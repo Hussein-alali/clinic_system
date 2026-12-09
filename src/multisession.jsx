@@ -481,6 +481,29 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
   const [planEdit, setPlanEdit] = React.useState(false);
   const [planHist, setPlanHist] = React.useState(false);
   const canEditPlan = !!(plan && plan.treatment_id);
+
+  // The patient's saved diagnosis (شاشة «التشخيص» → physio_sessions). This is
+  // a SEPARATE record from the treatment plan, so load it directly by patient
+  // id — then the session always shows the latest diagnosis the doctor wrote,
+  // even when no formal treatment plan exists yet. Reloads when a new
+  // diagnosis is saved elsewhere while this session is open.
+  const [diag, setDiag] = React.useState(null);
+  const [fileOpen, setFileOpen] = React.useState(false);
+  React.useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      if (!pid || !window.PhysioSessions) { if (alive) setDiag(null); return; }
+      try { const latest = await window.PhysioSessions.latest(pid); if (alive) setDiag(latest || null); }
+      catch (e) { console.warn("load diagnosis failed", e); if (alive) setDiag(null); }
+    };
+    load();
+    window.addEventListener("kinetic:physio-updated", load);
+    return () => { alive = false; window.removeEventListener("kinetic:physio-updated", load); };
+  }, [pid]);
+  const diagText = (diag && diag.data && diag.data.diagnosis)
+    || (plan && plan.diagnosis)
+    || (p.diag && p.diag !== "—" ? p.diag : "")
+    || "";
   // Merge a freshly-saved plan back into this running session, keeping the
   // therapist's in-session checkmarks on goals/exercises that still exist.
   function applyFreshPlan(fresh){
@@ -525,7 +548,7 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
               <span className="badge b-violet"><span className="dot"></span>الجلسة #{s.num}{s.total ? ` من ${s.total}` : ""} {s.paused?"متوقفة مؤقتًا":"قيد التنفيذ"}</span>
             </div>
             <div style={{display:"flex",gap:14,marginTop:6,fontSize:12.5,color:"var(--ink-500)",flexWrap:"wrap"}}>
-              <span>{(plan && plan.diagnosis) || p.diag || "—"}</span>
+              <span>{diagText || "—"}</span>
               {plan && plan.body_part && <><span>·</span><span>{plan.body_part}</span></>}
               {s.room && <><span>·</span><span>{s.room}</span></>}
               <span>·</span><span>{s.type}</span>
@@ -533,9 +556,12 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
           </div>
           <div style={{textAlign:"right"}}>
             <div className="mono" style={{fontSize:26,fontWeight:600,color:s.paused?"var(--ink-400)":"var(--blue-700)",letterSpacing:"-.01em"}}>{fmtClock(elapsed)}</div>
-            <button className="btn btn-ghost" style={{fontSize:11,marginTop:4,padding:"3px 8px"}} onClick={onTogglePause}>
-              {s.paused ? "استئناف" : "إيقاف مؤقت"}
-            </button>
+            <div style={{display:"flex",gap:6,justifyContent:"flex-end",marginTop:4,flexWrap:"wrap"}}>
+              <button className="btn btn-ghost" style={{fontSize:11,padding:"3px 8px"}} onClick={()=>setFileOpen(true)} title="التشخيص والجلسات السابقة"><I.Clipboard size={12}/> سجل المريض</button>
+              <button className="btn btn-ghost" style={{fontSize:11,padding:"3px 8px"}} onClick={onTogglePause}>
+                {s.paused ? "استئناف" : "إيقاف مؤقت"}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -569,9 +595,26 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
           </div>
         ) : (
           <div className="card card-pad" style={{background:"var(--ink-50)"}}>
-            <div style={{fontSize:12.5,color:"var(--ink-500)",lineHeight:1.6}}>
-              لا توجد خطة علاج نشطة لهذا المريض — أنشئ خطة من شاشة «التشخيص» لتُحمَّل الأهداف والتمارين تلقائيًا في الجلسات القادمة.
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",marginBottom: diag ? 10 : 0}}>
+              <div className="h3" style={{margin:0}}>{diag ? "تشخيص المريض" : "لا خطة علاج نشطة"}</div>
+              <button className="btn btn-ghost" style={{fontSize:12,padding:"5px 10px"}} onClick={()=>setFileOpen(true)}><I.Clipboard size={13}/> سجل المريض</button>
             </div>
+            {diag ? (
+              <div style={{fontSize:12.5,color:"var(--ink-700)",lineHeight:1.6}}>
+                {diagText && <div style={{fontWeight:600,color:"var(--ink-900)",marginBottom:4}}>{diagText}</div>}
+                <div className="muted" style={{fontSize:11.5}}>
+                  آخر تشخيص محفوظ{diag.created_at ? ` · ${String(diag.created_at).replace("T"," ").slice(0,16)}` : ""}
+                  {diag.created_by_name ? ` · ${diag.created_by_name}` : ""}
+                </div>
+                <div className="muted" style={{fontSize:11.5,marginTop:8}}>
+                  لا توجد خطة علاج رسمية بعد — افتح «سجل المريض» لمراجعة التشخيص والجلسات السابقة، أو أنشئ خطة من شاشة «التشخيص» لتُحمَّل الأهداف والتمارين تلقائيًا.
+                </div>
+              </div>
+            ) : (
+              <div style={{fontSize:12.5,color:"var(--ink-500)",lineHeight:1.6}}>
+                لا توجد خطة علاج نشطة لهذا المريض — أنشئ خطة من شاشة «التشخيص» لتُحمَّل الأهداف والتمارين تلقائيًا في الجلسات القادمة.
+              </div>
+            )}
           </div>
         )}
 
@@ -675,7 +718,115 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
           onSaved={(fresh)=>{ applyFreshPlan(fresh); setPlanEdit(false); }}/>
       )}
       {planHist && plan && <PlanHistoryModal plan={plan} onClose={()=>setPlanHist(false)}/>}
+      {fileOpen && <PatientFileModal pid={pid} name={p.name} onClose={()=>setFileOpen(false)}/>}
     </div>
+  );
+}
+
+// ── PatientFileModal — the patient's clinical file during a session ──
+// Read-only: the saved diagnoses (شاشة «التشخيص» → physio_sessions, with the
+// body-diagram markers) and the patient's previous completed sessions. Lets
+// the therapist review history without leaving the running session.
+function PatientFileModal({ pid, name, onClose }){
+  const [tab, setTab] = React.useState("diag");
+  const [diags, setDiags] = React.useState(null); // null = loading
+  React.useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!pid || !window.PhysioSessions) { if (alive) setDiags([]); return; }
+      try { const rows = await window.PhysioSessions.list(pid); if (alive) setDiags(Array.isArray(rows) ? rows : []); }
+      catch (e) { console.warn("load patient file failed", e); if (alive) setDiags([]); }
+    })();
+    return () => { alive = false; };
+  }, [pid]);
+
+  // Previous completed sessions for this patient, newest first.
+  const prevSessions = (DATA.sessions || [])
+    .filter(x => (x.patient_id === pid) && (x.status || "completed") !== "in_progress")
+    .slice()
+    .sort((a,b)=> String(b.date||b.created_at||"").localeCompare(String(a.date||a.created_at||"")));
+
+  const therapistName = (id) => {
+    const t = (DATA.therapists || []).find(x => (x.staff_id || x.id) === id);
+    return t ? (t.name || "") : "";
+  };
+  const fieldRows = (d) => (window.diagnosisFieldRows ? window.diagnosisFieldRows(d) : []);
+
+  return (
+    <Modal open onClose={onClose} title={`سجل المريض — ${name || ""}`} width={680}
+      footer={<button className="btn btn-secondary" onClick={onClose}>إغلاق</button>}>
+      <div style={{display:"flex",gap:6,marginBottom:14}}>
+        <button className={"btn "+(tab==="diag"?"btn-blue":"btn-secondary")} style={{fontSize:12.5,padding:"6px 12px"}} onClick={()=>setTab("diag")}>
+          التشخيصات{Array.isArray(diags)?` (${diags.length})`:""}
+        </button>
+        <button className={"btn "+(tab==="sess"?"btn-blue":"btn-secondary")} style={{fontSize:12.5,padding:"6px 12px"}} onClick={()=>setTab("sess")}>
+          الجلسات السابقة ({prevSessions.length})
+        </button>
+      </div>
+
+      {tab === "diag" && (
+        diags === null
+          ? <div className="muted" style={{fontSize:13,padding:8}}>جارٍ التحميل…</div>
+          : diags.length === 0
+            ? <div className="muted" style={{fontSize:13,padding:8}}>لا توجد تشخيصات محفوظة لهذا المريض بعد.</div>
+            : <div style={{display:"flex",flexDirection:"column",gap:12,maxHeight:460,overflowY:"auto"}}>
+                {diags.map(h => {
+                  const d = h.data || {};
+                  const rows = fieldRows(d);
+                  const when = String(h.created_at || "").replace("T"," ").slice(0,16);
+                  const tName = therapistName(h.therapist_id) || h.created_by_name || "";
+                  const markers = Array.isArray(d.markers) ? d.markers : [];
+                  return (
+                    <div key={h.id} className="card" style={{padding:14}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:rows.length||markers.length?10:0,flexWrap:"wrap"}}>
+                        <div style={{fontSize:13.5,fontWeight:700,color:"var(--ink-900)",flex:1,minWidth:0}}>{d.diagnosis || "تشخيص"}</div>
+                        <div className="muted mono" style={{fontSize:11}}>{when}{tName?` · ${tName}`:""}{markers.length?` · ${markers.length} علامة`:""}</div>
+                      </div>
+                      {rows.length > 0 && (
+                        <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                          {rows.map(([label,val],i)=>(
+                            <div key={i} style={{display:"flex",gap:10,alignItems:"flex-start",flexDirection:"row-reverse",borderBottom:"1px solid var(--ink-100)",paddingBottom:6}}>
+                              <div style={{minWidth:130,fontSize:12,fontWeight:600,color:"var(--ink-500)",textAlign:"right"}}>{label}</div>
+                              <div style={{flex:1,fontSize:12.5,color:"var(--ink-900)",textAlign:"right",whiteSpace:"pre-wrap"}}>{val}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {markers.length > 0 && window.BodyDiagramReadOnly && (
+                        <div style={{marginTop:12}}>
+                          <div style={{fontSize:12,fontWeight:600,color:"var(--ink-500)",textAlign:"right",marginBottom:6}}>مواضع الإصابة ({markers.length})</div>
+                          <window.BodyDiagramReadOnly markers={markers}/>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+      )}
+
+      {tab === "sess" && (
+        prevSessions.length === 0
+          ? <div className="muted" style={{fontSize:13,padding:8}}>لا توجد جلسات سابقة لهذا المريض.</div>
+          : <div style={{display:"flex",flexDirection:"column",gap:8,maxHeight:460,overflowY:"auto"}}>
+              {prevSessions.map(x => {
+                const when = String(x.date || x.created_at || "").slice(0,10);
+                const painV = x.pain ?? x.pain_score;
+                const notes = x.session_notes || x.notes || "";
+                return (
+                  <div key={x.session_id || x.id} className="card" style={{padding:"10px 14px"}}>
+                    <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+                      <span className="badge b-violet" style={{fontSize:11}}>جلسة {x.session_number ?? x.session ?? "—"}</span>
+                      <span className="mono muted" style={{fontSize:12}}>{when}</span>
+                      {painV != null && <span className="muted" style={{fontSize:12}}>· ألم {painV}</span>}
+                      {x.therapist && x.therapist !== "—" && <span className="muted" style={{fontSize:12}}>· {x.therapist}</span>}
+                    </div>
+                    {notes && <div style={{fontSize:12.5,color:"var(--ink-700)",marginTop:6,whiteSpace:"pre-wrap"}}>{notes}</div>}
+                  </div>
+                );
+              })}
+            </div>
+      )}
+    </Modal>
   );
 }
 
