@@ -1158,6 +1158,7 @@ function SessionHistoryList() {
 function SessionTimeline({ mini, p }) {
   window.useDataVersion && window.useDataVersion();
   const [notesModal, setNotesModal] = React.useState(null);
+  const [diagModal, setDiagModal]   = React.useState(null); // session row → show patient's diagnosis history
   // Only admins and the owning therapist may delete a session (the sessions
   // RLS policy enforces "own" server-side; the button is hidden for roles
   // that never pass it).
@@ -1196,7 +1197,7 @@ function SessionTimeline({ mini, p }) {
       {rows.map((s,i)=>(
         <div key={s.id || i} className="rgrid sess-row" style={{
           padding:"16px 22px", borderBottom:i<rows.length-1?"1px solid var(--ink-100)":"none",
-          "--gtc":"56px 1fr 110px 130px", gap:16, alignItems:"center"
+          "--gtc":"56px 1fr 100px 220px", gap:16, alignItems:"center"
         }}>
           <div style={{textAlign:"center"}}>
             <div className="mono" style={{fontSize:20,fontWeight:600,color:"var(--blue-700)"}}>#{s.session ?? s.session_number ?? "—"}</div>
@@ -1219,25 +1220,58 @@ function SessionTimeline({ mini, p }) {
             <div className="mono" style={{fontSize:18,fontWeight:600, color: s.pain<=3?"var(--green)":s.pain<=6?"var(--amber)":"var(--red)"}}>{s.pain}/10</div>
             <div style={{fontSize:11,color:"var(--ink-500)"}}>{s.mood}</div>
           </div>
-          <div style={{textAlign:"right",display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center"}}>
-            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>setNotesModal(s)}>عرض الملاحظات <I.ArrowRight size={11}/></button>
+          <div style={{textAlign:"right",display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap"}}>
+            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>setNotesModal(s)}>عرض الملاحظات</button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal(s)} title="تشخيصات المريض السابقة"><I.Clipboard size={12}/> التشخيص</button>
             {canDelete && (
               <button className="btn btn-ghost btn-icon" title="حذف الجلسة" onClick={()=>onDeleteSession(s)}><I.Trash size={13}/></button>
             )}
           </div>
         </div>
       ))}
-      {notesModal && (
-        <Modal title={`ملاحظات الجلسة #${notesModal.session}`} onClose={()=>setNotesModal(null)}>
-          <div style={{fontSize:13,color:"var(--ink-700)",lineHeight:1.7,marginBottom:12}}>{notesModal.notes}</div>
-          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {(notesModal.done||[]).map(d=><span key={d} className="badge b-green"><I.Check size={10}/>{d}</span>)}
-          </div>
-          <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid var(--ink-100)",display:"flex",justifyContent:"space-between",fontSize:12,color:"var(--ink-500)"}}>
-            <span>التاريخ: {notesModal.date}</span>
-            <span>مستوى الألم: {notesModal.pain}/10 · {notesModal.mood}</span>
-          </div>
-        </Modal>
+      {notesModal && (() => {
+        const noteText = String(notesModal.notes || notesModal.session_notes || "").trim();
+        const goalsList = (Array.isArray(notesModal.goals) ? notesModal.goals : [])
+          .map(g => (g && (g.g || g.text || (typeof g === "string" ? g : ""))) || "").map(x => String(x).trim()).filter(Boolean);
+        const doneList = Array.isArray(notesModal.done) ? notesModal.done : [];
+        const nothing = !noteText && goalsList.length === 0 && doneList.length === 0;
+        return (
+          <Modal open title={`جلسة #${notesModal.session ?? notesModal.session_number ?? "—"} — ${notesModal.patient || (p && p.name) || ""}`} onClose={()=>setNotesModal(null)}>
+            <div style={{marginBottom: goalsList.length || doneList.length ? 16 : 6}}>
+              <div className="label" style={{marginBottom:4}}>ملاحظات الجلسة</div>
+              <div style={{fontSize:13,color: noteText ? "var(--ink-800)" : "var(--ink-400)",lineHeight:1.7,whiteSpace:"pre-wrap"}}>
+                {noteText || "لا ملاحظات مكتوبة لهذه الجلسة."}
+              </div>
+            </div>
+            {goalsList.length > 0 && (
+              <div style={{marginBottom:16}}>
+                <div className="label" style={{marginBottom:4}}>الأهداف</div>
+                <ul style={{margin:0,paddingInlineStart:18,fontSize:13,color:"var(--ink-800)",lineHeight:1.8}}>
+                  {goalsList.map((g,i)=><li key={i}>{g}</li>)}
+                </ul>
+              </div>
+            )}
+            {doneList.length > 0 && (
+              <div style={{marginBottom:6}}>
+                <div className="label" style={{marginBottom:6}}>تمارين مكتملة</div>
+                <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                  {doneList.map(d=><span key={d} className="badge b-green"><I.Check size={10}/>{d}</span>)}
+                </div>
+              </div>
+            )}
+            {nothing && <div className="muted" style={{fontSize:12.5}}>لم تُسجَّل ملاحظات أو أهداف لهذه الجلسة.</div>}
+            <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid var(--ink-100)",display:"flex",justifyContent:"space-between",fontSize:12,color:"var(--ink-500)"}}>
+              <span>التاريخ: {notesModal.date}</span>
+              <span>مستوى الألم: {notesModal.pain}/10 · {notesModal.mood}</span>
+            </div>
+          </Modal>
+        );
+      })()}
+      {diagModal && window.PatientFileModal && (
+        <window.PatientFileModal
+          pid={diagModal.patient_id || (p && (p.patient_id || p.id))}
+          name={diagModal.patient || (p && p.name) || ""}
+          onClose={()=>setDiagModal(null)}/>
       )}
     </div>
   );
