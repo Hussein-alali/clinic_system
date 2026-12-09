@@ -2141,7 +2141,7 @@ function defaultApptTime() {
 
 function PatientAdd({ onCancel, onSave }) {
   const [step, setStep] = React.useState(0);
-  const steps = ["شخصي", "طبي", "المرفقات", "الدفع", "مراجعة"];
+  const steps = ["شخصي", "التعيينات", "طبي", "المرفقات", "الدفع", "مراجعة"];
   // Controlled state so the review step and the persist call actually
   // see what the user typed. Previously every input was uncontrolled and
   // "إنشاء مريض" saved a hardcoded seed row.
@@ -2169,14 +2169,14 @@ function PatientAdd({ onCancel, onSave }) {
       if (!form.name.trim()) return "أدخل الاسم الكامل";
       if (!form.phone.trim()) return "أدخل رقم الهاتف";
     }
-    if (current === 0 && form.book_today && !form.appt_time) {
+    if (current === 1 && form.book_today && !form.appt_time) {
       return "اختر وقت الموعد أو ألغِ حجز اليوم";
     }
     return null;
   }
 
   async function persist() {
-    const err = validate(0);
+    const err = validate(0) || validate(1);
     if (err) { if (window.showToast) window.showToast(err, "error"); return; }
     try {
       const doctorRow    = form.doctor_id    ? (DATA.doctors    || []).find(d => d.id === form.doctor_id) : null;
@@ -2331,10 +2331,11 @@ function PatientAdd({ onCancel, onSave }) {
 
       <div className="card card-pad" style={{maxWidth:840,marginBottom:18}}>
         {step===0 && <FormPersonal form={form} setField={setField}/>}
-        {step===1 && <FormMedical form={form} setField={setField}/>}
-        {step===2 && <FormUploads/>}
-        {step===3 && <FormPayment form={form} setField={setField}/>}
-        {step===4 && <FormReview form={form}/>}
+        {step===1 && <FormAssignments form={form} setField={setField}/>}
+        {step===2 && <FormMedical form={form} setField={setField}/>}
+        {step===3 && <FormUploads/>}
+        {step===4 && <FormPayment form={form} setField={setField}/>}
+        {step===5 && <FormReview form={form}/>}
       </div>
 
       <div style={{display:"flex",justifyContent:"space-between",maxWidth:840,flexWrap:"wrap",gap:10}}>
@@ -2369,9 +2370,6 @@ const PATIENT_SOURCES = ["جوجل آدز","أصدقاء","عميل سابق","�
 window.PATIENT_SOURCES = PATIENT_SOURCES;
 
 function FormPersonal({ form, setField }) {
-  const activePackages = (DATA.packages || []).filter(p => p.active !== false);
-  const doctors    = (DATA.doctors    || []).filter(d => d.active !== false);
-  const therapists = (DATA.therapists || []).filter(t => t.active !== false);
   return (
     <div>
       <div className="h3" style={{marginBottom:14}}>البيانات الشخصية</div>
@@ -2400,16 +2398,24 @@ function FormPersonal({ form, setField }) {
             {PATIENT_SOURCES.map(s=> <option key={s} value={s}>{s}</option>)}
           </select>
         </Field>
-        <Field label="الباقة" hint={activePackages.length ? "اختر من الباقات المفعّلة" : "لا توجد باقات مفعّلة — أضِفها من صفحة الباقات"}>
-          <select className="input" value={form.package_id} onChange={e=>setField("package_id", e.target.value)}>
-            <option value="">— بدون باقة —</option>
-            {activePackages.map(p=> <option key={p.id} value={p.id}>{p.name} — {p.sessions} جلسة · EGP {Number(p.price||0).toLocaleString()}</option>)}
-          </select>
-        </Field>
       </div>
+    </div>
+  );
+}
 
-      {/* Care team + optional same-day appointment */}
-      <div className="h3" style={{marginTop:22,marginBottom:14}}>الفريق المعالج وحجز موعد</div>
+// Dedicated "التعيينات" step: the care team (doctor/therapist), the package,
+// and an optional same-day appointment. These used to be buried at the bottom
+// of the personal step, so the review's «التعيينات» card looked like it came
+// from nowhere — now it's an explicit part of the registration flow.
+function FormAssignments({ form, setField }) {
+  const activePackages = (DATA.packages || []).filter(p => p.active !== false);
+  const doctors    = (DATA.doctors    || []).filter(d => d.active !== false);
+  const therapists = (DATA.therapists || []).filter(t => t.active !== false);
+  return (
+    <div>
+      <div className="h3" style={{marginBottom:6}}>التعيينات</div>
+      <div className="muted" style={{fontSize:13,marginBottom:16}}>حدّد الفريق المعالج والباقة، ويمكنك حجز موعد لليوم.</div>
+
       <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
         <Field label="الطبيب المسؤول" hint="يظهر المريض في داشبورد الطبيب">
           <select className="input" value={form.doctor_id} onChange={e=>setField("doctor_id", e.target.value)}>
@@ -2421,6 +2427,12 @@ function FormPersonal({ form, setField }) {
           <select className="input" value={form.therapist_id} onChange={e=>setField("therapist_id", e.target.value)}>
             <option value="">— بدون أخصائي —</option>
             {therapists.map(t=> <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+        <Field label="الباقة" span={2} hint={activePackages.length ? "اختر من الباقات المفعّلة" : "لا توجد باقات مفعّلة — أضِفها من صفحة الباقات"}>
+          <select className="input" value={form.package_id} onChange={e=>setField("package_id", e.target.value)}>
+            <option value="">— بدون باقة —</option>
+            {activePackages.map(p=> <option key={p.id} value={p.id}>{p.name} — {p.sessions} جلسة · EGP {Number(p.price||0).toLocaleString()}</option>)}
           </select>
         </Field>
       </div>
