@@ -210,7 +210,7 @@ function ExpenseModal({ onClose, onSaved, expense }){
   }
 
   return (
-    <Modal open onClose={onClose} title={editing ? "تعديل مصروف" : "تسجيل مصروف"} width={460}
+    <Modal open onClose={onClose} title={editing ? "تعديل المصروفات" : "تسجيل المصروفات"} width={460}
       footer={<>
         <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
         <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ المصروف"}</button>
@@ -233,7 +233,6 @@ window.ExpenseModal = ExpenseModal;
 function ReceptionDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
-  const [expenseOpen, setExpenseOpen] = React.useState(false);
   const [subOpen, setSubOpen] = React.useState(false);
   const appts   = DATA.appts;
   const booked  = appts.filter(a=>a.status!=="متاح");
@@ -259,7 +258,6 @@ function ReceptionDashboard({ go, user }){
         sub={`${todayLabelAr()} — حركة مكتب الاستقبال اليوم في ${activeBranchName()}.`}
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("patients")}><I.Plus size={14}/> مريض جديد</button>
-          <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> حجز موعد</button>
@@ -270,8 +268,8 @@ function ReceptionDashboard({ go, user }){
         <StatCard label="مواعيد اليوم"  value={`${booked.length}/${appts.length}`} accent="#3A7FB5" icon={<I.Calendar size={15}/>}/>
         <StatCard label="بانتظار الوصول" value={String(waiting.length)} accent="#D49044" icon={<I.Clock size={15}/>}/>
         <StatCard label="فترات متاحة"   value={String(free.length)} accent="#3FA984" icon={<I.Plus size={15}/>}/>
-        <StatCard label="تحصيل اليوم"   value={`EGP ${(collected/1000).toFixed(1)}K`} accent="#7BBDE8" icon={<I.Dollar size={15}/>}/>
-        <StatCard label="مستحقات معلّقة" value={`EGP ${(outstanding/1000).toFixed(1)}K`} accent="#D8665A" icon={<I.CreditCard size={15}/>}/>
+        <StatCard label="تحصيل اليوم"   value={`EGP ${Math.round(collected||0).toLocaleString("en-US")}`} accent="#7BBDE8" icon={<I.Dollar size={15}/>}/>
+        <StatCard label="مستحقات معلّقة" value={`EGP ${Math.round(outstanding||0).toLocaleString("en-US")}`} accent="#D8665A" icon={<I.CreditCard size={15}/>}/>
       </div>
 
       <div className="rgrid c-lg" style={{"--gtc":"1.4fr 1fr"}}>
@@ -333,7 +331,6 @@ function ReceptionDashboard({ go, user }){
           onDone={()=>setQuickPayOpen(false)}
         />
       )}
-      {expenseOpen && <ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );
@@ -345,7 +342,6 @@ function ReceptionDashboard({ go, user }){
 // ════════════════════════════════════════════════════════════════
 function DoctorDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
-  const [expenseOpen, setExpenseOpen] = React.useState(false);
   const [subOpen, setSubOpen] = React.useState(false);
   const myPatients = scopePatients(DATA.patients);
   const myAppts    = scopeAppts(DATA.appts).filter(a=>a.status!=="متاح");
@@ -367,7 +363,6 @@ function DoctorDashboard({ go, user }){
         sub={`${todayLabelAr()} — لديك ${myAppts.length} مواعيد و${active.length} مريض نشط تحت رعايتك.`}
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("treatments")}><I.Clipboard size={14}/> التشخيص</button>
-          <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-blue" onClick={()=>go("patients")}><I.Users size={14}/> مرضاي</button>
         </>}
@@ -423,7 +418,6 @@ function DoctorDashboard({ go, user }){
           </div>
         </div>
       </div>
-      {expenseOpen && <ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );

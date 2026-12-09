@@ -105,7 +105,10 @@ function enumerateMonths(from, to){
   while (cur <= e) { out.push(`${cur.getFullYear()}-${__dashPad(cur.getMonth()+1)}`); cur.setMonth(cur.getMonth()+1); }
   return out;
 }
-const fmtEGP = (v) => v >= 1000 ? `EGP ${(v/1000).toFixed(1)}K` : `EGP ${(v||0).toLocaleString()}`;
+// Always show the exact amount in full digits — no K/M abbreviation and no
+// rounding to thousands (so 2500 is "EGP 2,500", and a net of 2350 reads
+// "EGP 2,350", never "EGP 2.4K").
+const fmtEGP = (v) => `EGP ${Math.round(Number(v) || 0).toLocaleString("en-US")}`;
 
 function Dashboard({ go }) {
   window.useDataVersion && window.useDataVersion();
@@ -122,7 +125,6 @@ function Dashboard({ go }) {
   }, []);
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
   const [subOpen, setSubOpen] = React.useState(false);
-  const [expenseOpen, setExpenseOpen] = React.useState(false);
 
   const patients = DATA.patients, appts = DATA.appts, payments = DATA.payments;
   const today = new Date().toISOString().slice(0,10);
@@ -274,7 +276,6 @@ function Dashboard({ go }) {
             ))}
           </div>
           <button className="btn btn-secondary" onClick={handleExportCsv}><I.Download size={14}/> تصدير</button>
-          <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> موعد جديد</button>
@@ -453,7 +454,6 @@ function Dashboard({ go }) {
         />
       )}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
-      {expenseOpen && window.ExpenseModal && <window.ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
     </Page>
   );
 }
@@ -2659,7 +2659,6 @@ function findPatientByPhone(phone) {
 function Appointments({ go }) {
   const [tab, setTab] = React.useState("التقويم"); // calendar | list | book
   const [dateOffset, setDateOffset] = React.useState(0);
-  const [quickOpen, setQuickOpen] = React.useState(false);
 
   const myAppts = window.scopeAppts ? window.scopeAppts(DATA.appts) : DATA.appts;
   const booked = myAppts.filter(a=>a.status!=="متاح").length;
@@ -2683,15 +2682,12 @@ function Appointments({ go }) {
               </button>
             ))}
           </div>
-          <button className="btn btn-blue" onClick={()=>setQuickOpen(true)}><I.Plus size={14}/> حجز سريع</button>
         </div>
       </div>
 
       {tab==="التقويم" && <CalendarView dateOffset={dateOffset} setDateOffset={setDateOffset}/>}
       {tab==="قائمة" && <AppointmentList/>}
       {tab==="حجز" && <BookingFlow onDone={()=>setTab("التقويم")}/>}
-
-      {quickOpen && <QuickBookingModal onClose={()=>setQuickOpen(false)} onDone={()=>{ setQuickOpen(false); setTab("التقويم"); }}/>}
     </Page>
   );
 }
@@ -4134,6 +4130,123 @@ function nextAvailableLabel(doctorId) {
 // The therapist appointment is the default and required booking; the
 // doctor step is optional and only fills in when the receptionist
 // explicitly assigns one (new patients book directly with a therapist).
+// The patient's current package subscription (the most recent one that still
+// has sessions remaining, else the most recent of any). Returns the row with a
+// computed `remaining`, or null when the patient has never had a subscription.
+function patientActiveSub(pid) {
+  if (!pid) return null;
+  const subs = (DATA.subscriptions || [])
+    .filter(s => s.patient_id === pid)
+    .map(s => ({ ...s, remaining: Math.max(0, (Number(s.total_sessions) || 0) - (Number(s.used_sessions) || 0)) }))
+    .sort((a, b) => String(b.created_at || b.updated_at || "").localeCompare(String(a.created_at || a.updated_at || "")));
+  if (!subs.length) return null;
+  return subs.find(s => s.remaining > 0) || subs[0];
+}
+window.patientActiveSub = patientActiveSub;
+
+// Step 2 — subscription: does the patient already have a package? If yes, the
+// booking counts against it (on attendance). If not, the receptionist picks a
+// single session or subscribes them to a package. For an existing patient the
+// weekly attendance days can be set here (reuses the fixed-schedule modal).
+function PackageStep({ picks, update, patient, activeSub, hasActivePackage }) {
+  window.useDataVersion && window.useDataVersion();
+  const [schedOpen, setSchedOpen] = React.useState(false);
+  const activePackages = (DATA.packages || []).filter(p => p.active !== false);
+  const chosenPkg = picks.packageId ? activePackages.find(p => p.id === picks.packageId) : null;
+  const exhausted = !!(activeSub && !(activeSub.remaining > 0));
+
+  return (
+    <div>
+      <div className="h2" style={{marginBottom:6}}>الاشتراك والباقة</div>
+      <div className="muted" style={{fontSize:13,marginBottom:18}}>
+        {patient ? "نتحقق هنا إن كان المريض مشتركًا في باقة." : "مريض جديد — اختر طريقة الحجز، ويمكن تحديد الأيام لاحقًا من ملفه."}
+      </div>
+
+      {hasActivePackage ? (
+        <div style={{padding:16,background:"var(--green-50, #e8f6f0)",border:"1px solid var(--green, #3FA984)",borderRadius:12,marginBottom:16}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,fontWeight:600,fontSize:14,color:"var(--green-900, #1f6b50)"}}>
+            <I.Check size={16}/> مشترك في باقة: {activeSub.package_name || activeSub.package_id || "باقة"}
+          </div>
+          <div className="mono" style={{fontSize:13,marginTop:6}}>
+            متبقٍ {activeSub.remaining} من {activeSub.total_sessions || activeSub.remaining} جلسة
+          </div>
+          <div className="muted" style={{fontSize:12,marginTop:8,lineHeight:1.6}}>
+            هذا الحجز يُحتسب من الباقة عند بدء الجلسة فعليًا. إذا لم يحضر المريض ولم تبدأ الجلسة، لا تُخصم من الباقة.
+          </div>
+        </div>
+      ) : (
+        <div>
+          {exhausted && (
+            <div style={{fontSize:12.5,color:"var(--amber, #D49044)",marginBottom:12}}>
+              انتهت جلسات باقة المريض السابقة — اختر جلسة واحدة أو اشترك في باقة جديدة.
+            </div>
+          )}
+          {!exhausted && (
+            <div style={{fontSize:13,marginBottom:12}}>
+              {patient ? "هذا المريض غير مشترك في أي باقة حاليًا." : ""}
+            </div>
+          )}
+
+          <div className="label" style={{marginBottom:8}}>طريقة الحجز <span style={{color:"var(--red)"}}>*</span></div>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:16}}>
+            {[{v:"single",l:"جلسة واحدة",h:"حجز جلسة مفردة بدون باقة"},{v:"package",l:"اشتراك بباقة",h:"ربط المريض بباقة جلسات"}].map(o=>{
+              const on = picks.subMode === o.v;
+              return (
+                <button key={o.v} type="button" onClick={()=>update({subMode:o.v, ...(o.v==="single"?{packageId:""}:{})})}
+                  style={{
+                    flex:"1 1 200px",textAlign:"right",padding:"12px 14px",borderRadius:12,cursor:"pointer",
+                    border: on ? "1px solid var(--blue-500)" : "1px solid var(--ink-200)",
+                    background: on ? "var(--blue-50)" : "#fff",
+                  }}>
+                  <div style={{display:"flex",alignItems:"center",gap:8,fontWeight:600,fontSize:13.5}}>
+                    {on && <I.Check size={13} style={{color:"var(--blue-700)"}}/>}{o.l}
+                  </div>
+                  <div className="muted" style={{fontSize:12,marginTop:4}}>{o.h}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {picks.subMode === "package" && (
+            <div style={{maxWidth:460,marginBottom:8}}>
+              <Field label="الباقة" required hint={activePackages.length ? "" : "لا توجد باقات مفعّلة — أضِفها من صفحة الباقات"}>
+                <select className="input" value={picks.packageId} onChange={e=>update({packageId:e.target.value})}>
+                  <option value="">— اختر الباقة —</option>
+                  {activePackages.map(p=> <option key={p.id} value={p.id}>{p.name} — {p.sessions} جلسة · EGP {Number(p.price||0).toLocaleString("en-US")}</option>)}
+                </select>
+              </Field>
+              {chosenPkg && (
+                <div className="muted" style={{fontSize:12,marginTop:6}}>
+                  سيتم فتح اشتراك بـ {chosenPkg.sessions} جلسة بقيمة EGP {Number(chosenPkg.price||0).toLocaleString("en-US")} عند تأكيد الحجز.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Weekly attendance days — reception sets the fixed weekly pattern. */}
+      <div style={{borderTop:"1px solid var(--ink-100)",marginTop:16,paddingTop:16}}>
+        <div className="label" style={{marginBottom:6}}>الأيام الأسبوعية للحضور</div>
+        <div className="muted" style={{fontSize:12,marginBottom:10,lineHeight:1.6}}>
+          يحدد الاستقبال الأيام التي يحضرها المريض أسبوعيًا (أو احجز موعدًا مفردًا في الخطوات التالية بتاريخ ووقت محددين).
+        </div>
+        {patient ? (
+          <button type="button" className="btn btn-secondary" onClick={()=>setSchedOpen(true)}>
+            <I.Calendar size={14}/> تحديد الأيام الأسبوعية
+          </button>
+        ) : (
+          <div className="muted" style={{fontSize:12}}>احفظ الحجز أولًا، ثم حدّد الأيام الأسبوعية من ملف المريض.</div>
+        )}
+      </div>
+
+      {schedOpen && patient && (
+        <RecurringScheduleModal patient={patient} onClose={()=>setSchedOpen(false)}/>
+      )}
+    </div>
+  );
+}
+
 function BookingFlow({ onDone }) {
   const [step, setStep] = React.useState(1);
   const [picks, setPicks] = React.useState({
@@ -4141,12 +4254,15 @@ function BookingFlow({ onDone }) {
     patientMode: "existing",           // existing | new
     patientId: null,
     newName: "", newPhone: "",
+    // Step 2 — subscription: is the patient on a package or paying per session?
+    subMode: "",                       // "" | single | package
+    packageId: "",                     // chosen package when subMode === "package"
     deptId:null, doctorId:null, therapist:null, date:null, slot:null, notes:"",
     allowConsecutive: false,           // therapist override of the free-day rule
     updatePreferredTime: false,        // persist the chosen slot as the new fixed time
   });
   const [busy, setBusy] = React.useState(false);
-  const steps = ["المريض","الأخصائي","الطبيب (اختياري)","التاريخ","الوقت"];
+  const steps = ["المريض","الباقة","الأخصائي","الطبيب (اختياري)","التاريخ","الوقت"];
   const LAST = steps.length;
   const update = (patch) => setPicks(p => ({ ...p, ...patch }));
   // The saved recurring schedule for the selected (existing) patient — used
@@ -4162,6 +4278,13 @@ function BookingFlow({ onDone }) {
   const therapists = (window.scopeTherapists ? window.scopeTherapists(DATA.therapists) : DATA.therapists)
     .filter(t => t.active !== false);
 
+  // The patient's current package subscription, if any (so the booking step
+  // can show whether they're already on a package).
+  const activeSub = selectedPatient
+    ? patientActiveSub(selectedPatient.patient_id || selectedPatient.id)
+    : null;
+  const hasActivePackage = !!(activeSub && activeSub.remaining > 0);
+
   // Validate the patient step before advancing.
   function patientStepValid() {
     if (picks.patientMode === "existing") {
@@ -4170,6 +4293,16 @@ function BookingFlow({ onDone }) {
     }
     if (!picks.newName.trim()) { window.showToast && window.showToast("أدخل اسم المريض", "error"); return false; }
     if (!picks.newPhone.trim()) { window.showToast && window.showToast("أدخل رقم الهاتف", "error"); return false; }
+    return true;
+  }
+
+  // Validate the subscription step. A patient already on a package with
+  // sessions remaining needs no choice; otherwise the receptionist must pick
+  // single session or a package.
+  function packageStepValid() {
+    if (hasActivePackage) return true;
+    if (!picks.subMode) { window.showToast && window.showToast("اختر: جلسة واحدة أو اشتراك بباقة", "error"); return false; }
+    if (picks.subMode === "package" && !picks.packageId) { window.showToast && window.showToast("اختر الباقة", "error"); return false; }
     return true;
   }
 
@@ -4212,6 +4345,32 @@ function BookingFlow({ onDone }) {
       const patient = await resolvePatient();
       if (!patient) throw new Error("patient-missing");
       const patientId = patient.patient_id || patient.id;
+      // If the receptionist chose a package for a patient who isn't already on
+      // one, open the subscription now so the package is on record. Sessions
+      // are only deducted when a session actually starts — a no-show never
+      // counts against the package.
+      if (picks.subMode === "package" && picks.packageId) {
+        const existing = patientActiveSub(patientId);
+        if (!(existing && existing.remaining > 0)) {
+          const pkg = (DATA.packages || []).find(p => p.id === picks.packageId);
+          if (pkg) {
+            try {
+              await window.KineticData.upsert("subscriptions", {
+                subscription_id: "SUB-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+                patient_id: patientId,
+                package_id: pkg.id,
+                package_name: pkg.name,
+                total_sessions: Number(pkg.sessions) || 0,
+                used_sessions: 0,
+                price: Number(pkg.price) || 0,
+                paid: 0,
+                status: "active",
+                created_at: new Date().toISOString(),
+              });
+            } catch (e) { console.warn("create subscription failed", e); }
+          }
+        }
+      }
       // The doctor (and their department) is attached only when the
       // receptionist explicitly picked one in the optional step.
       const doctor = picks.doctorId ? (DATA.doctors || []).find(d => d.id === picks.doctorId) : null;
@@ -4257,7 +4416,8 @@ function BookingFlow({ onDone }) {
 
   function next() {
     if (step === 1 && !patientStepValid()) return;
-    if (step === 2 && !picks.therapist) {
+    if (step === 2 && !packageStepValid()) return;
+    if (step === 3 && !picks.therapist) {
       window.showToast && window.showToast("اختر الأخصائي — الموعد مع الأخصائي إلزامي", "error");
       return;
     }
@@ -4288,15 +4448,16 @@ function BookingFlow({ onDone }) {
 
       <div className="card card-pad" style={{minHeight:420,marginBottom:18}}>
         {step===1 && <PatientStep picks={picks} update={update}/>}
-        {step===2 && (therapists.length ? <PickGrid title="اختر أخصائيًا — الموعد مع الأخصائي إلزامي"
+        {step===2 && <PackageStep picks={picks} update={update} patient={selectedPatient} activeSub={activeSub} hasActivePackage={hasActivePackage}/>}
+        {step===3 && (therapists.length ? <PickGrid title="اختر أخصائيًا — الموعد مع الأخصائي إلزامي"
           items={therapists.map(t=>({ id:t.name, l:t.name, sub:`${t.spec} · حمل ${t.load}/${t.max}`, ic:t.name.split(" ").map(x=>x[0]).join(""), color:t.color, count:`${t.max-t.load} فترة متاحة` }))}
           avatar
           onPick={v=>{ update({therapist:v}); next();}}
           selected={picks.therapist}
         /> : <EmptyState icon={<I.Users size={22}/>} title="لا أخصائيين بعد" body="أضف الأخصائيين من الإعدادات."/>)}
-        {step===3 && <OptionalDoctorStep picks={picks} update={update} onSkip={()=>{ update({doctorId:null, deptId:null}); setStep(4); }} onPicked={()=>setStep(4)}/>}
-        {step===4 && <DatePick value={picks.date} onPick={v=>{ update({date:v}); next();}} schedule={patientSchedule} patient={selectedPatient} onGenerated={onDone}/>}
-        {step===5 && <SlotPick picks={picks} update={update} schedule={patientSchedule}/>}
+        {step===4 && <OptionalDoctorStep picks={picks} update={update} onSkip={()=>{ update({doctorId:null, deptId:null}); setStep(5); }} onPicked={()=>setStep(5)}/>}
+        {step===5 && <DatePick value={picks.date} onPick={v=>{ update({date:v}); next();}} schedule={patientSchedule} patient={selectedPatient} onGenerated={onDone}/>}
+        {step===6 && <SlotPick picks={picks} update={update} schedule={patientSchedule}/>}
       </div>
 
       <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:10}}>

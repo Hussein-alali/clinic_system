@@ -256,7 +256,6 @@ function Sidebar({ active, onNav, role, user, isOpen }) {
       { id:"sessions",    label:"جلسات العلاج",icon: <I.Activity size={17}/> },
     ]},
     { title: "المالية", items: [
-      { id:"payments", label:"المدفوعات والفواتير", icon: <I.CreditCard size={17}/> },
       { id:"packages", label:"الباقات",            icon: <I.Package size={17}/> },
     ]},
     { title: "النمو", items: [

@@ -1433,16 +1433,16 @@ function Payments({ go }) {
       </div>
 
       <div className="grid-4" style={{marginBottom:18}}>
-        <StatCard label="إجمالي الإيرادات" value={`EGP ${(Number(stats.revenue||0)/1000).toFixed(1)}K`} accent="#3FA984" icon={<I.Dollar size={15}/>}/>
-        <StatCard label="المعلّق"          value={`EGP ${(Number(stats.outstanding||0)/1000).toFixed(1)}K`} accent="#D49044" icon={<I.Clock size={15}/>}/>
-        <StatCard label="المتأخر"          value={`EGP ${(Number(stats.overdue_amount||0)/1000).toFixed(1)}K`} accent="#D8665A" icon={<I.X size={15}/>}/>
-        <StatCard label="متوسط الفاتورة"   value={`EGP ${(Number(stats.avg_amount||0)/1000).toFixed(1)}K`} accent="#7BBDE8" icon={<I.FileText size={15}/>}/>
+        <StatCard label="إجمالي الإيرادات" value={finFmtK(Number(stats.revenue||0))} accent="#3FA984" icon={<I.Dollar size={15}/>}/>
+        <StatCard label="المعلّق"          value={finFmtK(Number(stats.outstanding||0))} accent="#D49044" icon={<I.Clock size={15}/>}/>
+        <StatCard label="المتأخر"          value={finFmtK(Number(stats.overdue_amount||0))} accent="#D8665A" icon={<I.X size={15}/>}/>
+        <StatCard label="متوسط الفاتورة"   value={finFmtK(Number(stats.avg_amount||0))} accent="#7BBDE8" icon={<I.FileText size={15}/>}/>
       </div>
       <div className="grid-4" style={{marginBottom:18}}>
-        <StatCard label="إجمالي الفواتير"    value={`EGP ${(Number(stats.total_invoices||0)/1000).toFixed(1)}K`} accent="#7E6BD3" icon={<I.FileText size={15}/>}/>
-        <StatCard label="المدفوع"            value={`EGP ${(Number(stats.paid_amount||0)/1000).toFixed(1)}K`} accent="#3FA984" icon={<I.Check size={15}/>}/>
+        <StatCard label="إجمالي الفواتير"    value={finFmtK(Number(stats.total_invoices||0))} accent="#7E6BD3" icon={<I.FileText size={15}/>}/>
+        <StatCard label="المدفوع"            value={finFmtK(Number(stats.paid_amount||0))} accent="#3FA984" icon={<I.Check size={15}/>}/>
         <StatCard label="عدد الفواتير"       value={`${Number(stats.count||0)}`} accent="#3A7FB5" icon={<I.Layers size={15}/>}/>
-        <StatCard label="إجمالي المستحقات"   value={`EGP ${(Number(stats.due_total||0)/1000).toFixed(1)}K`} accent="#D49044" icon={<I.Clock size={15}/>}/>
+        <StatCard label="إجمالي المستحقات"   value={finFmtK(Number(stats.due_total||0))} accent="#D49044" icon={<I.Clock size={15}/>}/>
       </div>
 
       <div className="seg" style={{marginBottom:14}}>
@@ -3383,7 +3383,9 @@ function finSessionsByProvider(sessions, patientById) {
   return Object.keys(counts).map(name => ({ id: name, provider: name, sessions: counts[name] }))
     .sort((a, b) => b.sessions - a.sessions);
 }
-const finFmtK = (v) => v >= 1000 ? `EGP ${(v / 1000).toFixed(1)}K` : `EGP ${Math.round(Number(v) || 0).toLocaleString()}`;
+// Exact full amount, no K/M abbreviation (so واردات 2500 shows "EGP 2,500"
+// and صافي = 2500 - 150 reads "EGP 2,350", not a rounded "EGP 2.4K").
+const finFmtK = (v) => `EGP ${Math.round(Number(v) || 0).toLocaleString("en-US")}`;
 
 // Acquisition-source breakdown for patients registered in [from,to]
 // (كيف عرفنا المريض؟). Rows sorted most-common first.
@@ -3481,12 +3483,21 @@ function ReportTable({ columns, rows, page, setPage, empty }) {
 function Reports({ go }) {
   window.useDataVersion && window.useDataVersion();
   const [section, setSection] = React.useState("daily");
+  const [expenseOpen, setExpenseOpen] = React.useState(false);
 
+  // Only the owner (مدير) sees the monthly and yearly reports. The receptionist
+  // (and other roles) is limited to the daily report — no monthly/yearly totals.
+  const role = (window.ME && window.ME.role) || "";
+  const isOwner = role === "مدير" || role === "admin";
   const cats = [
     { id: "daily",   l: "اليومية", icon: <I.Calendar size={15} /> },
-    { id: "monthly", l: "الشهرية", icon: <I.Chart size={15} /> },
-    { id: "yearly",  l: "السنوية", icon: <I.Activity size={15} /> },
+    ...(isOwner ? [
+      { id: "monthly", l: "الشهرية", icon: <I.Chart size={15} /> },
+      { id: "yearly",  l: "السنوية", icon: <I.Activity size={15} /> },
+    ] : []),
   ];
+  // Guard: if a non-owner somehow lands on a restricted section, fall back.
+  const active = (section !== "daily" && !isOwner) ? "daily" : section;
 
   return (
     <Page>
@@ -3494,26 +3505,33 @@ function Reports({ go }) {
         <div>
           <div className="crumb"><span>الرئيسية</span><I.Chevron size={11}/><span>التقارير المالية</span></div>
           <div className="h1">التقارير المالية</div>
-          <div className="muted" style={{fontSize:13.5,marginTop:4}}>الإيرادات والمصروفات والجلسات — يومي / شهري / سنوي، مباشرة من قاعدة البيانات.</div>
+          <div className="muted" style={{fontSize:13.5,marginTop:4}}>الإيرادات والمصروفات والجلسات{isOwner ? " — يومي / شهري / سنوي" : " اليومية"}، مباشرة من قاعدة البيانات.</div>
+        </div>
+        <div className="page-actions">
+          <button className="btn btn-blue" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل المصروفات</button>
         </div>
       </div>
 
       <div className="rgrid c-lg" style={{"--gtc":"220px 1fr"}}>
-        {/* Three financial tabs — each loads a full report in the main area. */}
+        {/* Financial tabs — each loads a full report in the main area. */}
         <div className="card side-tabs" style={{padding:8,height:"fit-content"}}>
           {cats.map(s=>(
-            <div key={s.id} className={"nav-item" + (section===s.id?" active":"")} style={{margin:0,marginBottom:4}} onClick={()=>setSection(s.id)}>
+            <div key={s.id} className={"nav-item" + (active===s.id?" active":"")} style={{margin:0,marginBottom:4}} onClick={()=>setSection(s.id)}>
               {s.icon}{s.l}
             </div>
           ))}
         </div>
 
         <div>
-          {section==="daily"   && <DailyFinancialReport/>}
-          {section==="monthly" && <MonthlyFinancialReport/>}
-          {section==="yearly"  && <YearlyFinancialReport/>}
+          {active==="daily"   && <DailyFinancialReport/>}
+          {active==="monthly" && <MonthlyFinancialReport/>}
+          {active==="yearly"  && <YearlyFinancialReport/>}
         </div>
       </div>
+
+      {expenseOpen && window.ExpenseModal && (
+        <window.ExpenseModal onClose={()=>setExpenseOpen(false)} onSaved={()=>window.dispatchEvent(new CustomEvent("kinetic:data-updated"))}/>
+      )}
     </Page>
   );
 }
