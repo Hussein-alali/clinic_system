@@ -253,7 +253,7 @@ function ConcurrentSessions(){
         pain_score: done.pain,
         mood: done.mood,
         duration_minutes: Math.max(1, Math.round(secs / 60)),
-        goals: done.goals || [],
+        goals: (done.goals || []).filter(g => g && String(g.g || "").trim()),
         completed_exercises: (done.exercises || []).filter(e=>e.done).map(e=>e.name),
         session_notes: done.notes || "",
         session_number: done.num || null,
@@ -303,7 +303,7 @@ function ConcurrentSessions(){
         </span>
         <div style={{flex:1,minWidth:0}}>
           <div style={{fontSize:13.5,fontWeight:600}}>{sessions.length} جلسات نشطة في نفس الوقت</div>
-          <div className="muted" style={{fontSize:12}}>{runningCount} مؤقّت يعمل الآن بالتوازي · كل جلسة تُحمَّل تلقائيًا من خطة علاج المريض.</div>
+          <div className="muted" style={{fontSize:12}}>{runningCount} مؤقّت يعمل الآن بالتوازي · كل جلسة تعرض تشخيص المريض وسجله تلقائيًا.</div>
         </div>
         <button className="btn btn-blue" onClick={()=>setPicker(true)}><I.Plus size={14}/> بدء جلسة</button>
       </div>
@@ -397,14 +397,14 @@ function ConcurrentSessions(){
         ? <SessionDetail s={sel} elapsed={elapsedOf(sel)} update={update} onEnd={()=>endSession(sel.id)} onTogglePause={()=>togglePause(sel.id)}/>
         : <div className="card card-pad" style={{textAlign:"center",padding:"60px 20px"}}>
             <div className="h3" style={{marginBottom:6}}>لا جلسات نشطة</div>
-            <div className="muted" style={{fontSize:13,marginBottom:16}}>ابدأ جلسة من مواعيد اليوم — تُحمَّل بيانات الخطة العلاجية تلقائيًا.</div>
+            <div className="muted" style={{fontSize:13,marginBottom:16}}>ابدأ جلسة من مواعيد اليوم — يظهر تشخيص المريض وسجله تلقائيًا.</div>
             <button className="btn btn-blue" style={{margin:"0 auto"}} onClick={()=>setPicker(true)}><I.Plus size={14}/> بدء جلسة</button>
           </div>}
 
       {/* Patient picker: today's appointments first, then the caseload */}
       <Modal open={picker} onClose={()=>{ setPicker(false); setPickerQ(""); }} title="بدء جلسة">
         <div className="muted" style={{fontSize:12.5,marginBottom:12}}>
-          ابحث باسم المريض ثم اختره — تُحمَّل خطته العلاجية النشطة تلقائيًا (الأهداف، التمارين، طرق العلاج، رقم الجلسة).
+          ابحث باسم المريض ثم اختره — يظهر تشخيصه وسجله تلقائيًا.
         </div>
         <div style={{position:"relative",marginBottom:14}}>
           <I.Search size={15} style={{position:"absolute",right:11,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
@@ -528,9 +528,6 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
       onText: (t) => update({ notes: (s.notes || "") + "\n" + t }),
     });
   }
-  function toggleGoal(i){
-    update({ goals: goals.map((g,idx)=> idx===i ? {...g, done:!g.done} : g) });
-  }
   function toggleExercise(i){
     update({ exercises: exercises.map((e,idx)=> idx===i ? {...e, done:!e.done} : e) });
   }
@@ -596,7 +593,7 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
         ) : (
           <div className="card card-pad" style={{background:"var(--ink-50)"}}>
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",marginBottom: diag ? 10 : 0}}>
-              <div className="h3" style={{margin:0}}>{diag ? "تشخيص المريض" : "لا خطة علاج نشطة"}</div>
+              <div className="h3" style={{margin:0}}>تشخيص المريض</div>
               <button className="btn btn-ghost" style={{fontSize:12,padding:"5px 10px"}} onClick={()=>setFileOpen(true)}><I.Clipboard size={13}/> سجل المريض</button>
             </div>
             {diag ? (
@@ -606,13 +603,10 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
                   آخر تشخيص محفوظ{diag.created_at ? ` · ${String(diag.created_at).replace("T"," ").slice(0,16)}` : ""}
                   {diag.created_by_name ? ` · ${diag.created_by_name}` : ""}
                 </div>
-                <div className="muted" style={{fontSize:11.5,marginTop:8}}>
-                  لا توجد خطة علاج رسمية بعد — افتح «سجل المريض» لمراجعة التشخيص والجلسات السابقة، أو أنشئ خطة من شاشة «التشخيص» لتُحمَّل الأهداف والتمارين تلقائيًا.
-                </div>
               </div>
             ) : (
               <div style={{fontSize:12.5,color:"var(--ink-500)",lineHeight:1.6}}>
-                لا توجد خطة علاج نشطة لهذا المريض — أنشئ خطة من شاشة «التشخيص» لتُحمَّل الأهداف والتمارين تلقائيًا في الجلسات القادمة.
+                لا يوجد تشخيص محفوظ لهذا المريض بعد — سجّله من شاشة «التشخيص».
               </div>
             )}
           </div>
@@ -660,7 +654,7 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
           </div>
           <textarea className="input" style={{height:180,padding:14,resize:"vertical",fontSize:13.5,lineHeight:1.55}}
             value={s.notes} onChange={e=>update({notes:e.target.value})} placeholder="اكتب ملاحظات الجلسة لهذا المريض…"/>
-          <div className="muted" style={{fontSize:11.5,marginTop:10}}>تُحفظ الملاحظات مع الجلسة عند الإنهاء وتظهر في سجل الجلسات وخطة العلاج.</div>
+          <div className="muted" style={{fontSize:11.5,marginTop:10}}>تُحفظ الملاحظات مع الجلسة عند الإنهاء وتظهر في سجل جلسات المريض.</div>
         </div>
       </div>
 
@@ -682,7 +676,7 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
 
         {exercises.length > 0 && (
           <div className="card card-pad">
-            <div className="h3" style={{marginBottom:12}}>تمارين الخطة اليوم</div>
+            <div className="h3" style={{marginBottom:12}}>تمارين اليوم</div>
             {exercises.map((e,i)=>(
               <label key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 10px",borderRadius:8,background:i%2===0?"var(--ink-50)":"transparent",fontSize:13,marginBottom:4,cursor:"pointer"}}>
                 <input type="checkbox" checked={!!e.done} onChange={()=>toggleExercise(i)}/>
@@ -693,14 +687,12 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
         )}
 
         <div className="card card-pad">
-          <div className="h3" style={{marginBottom:12}}>أهداف الخطة</div>
-          {goals.length === 0 && <div className="muted" style={{fontSize:12.5}}>لا أهداف محددة — تُضاف الأهداف من خطة العلاج.</div>}
-          {goals.map((g,i)=>(
-            <label key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 10px",borderRadius:8,background:i%2===0?"var(--ink-50)":"transparent",fontSize:13,marginBottom:4,cursor:"pointer"}}>
-              <input type="checkbox" checked={!!g.done} onChange={()=>toggleGoal(i)}/>
-              <span style={{flex:1,textDecoration:g.done?"line-through":"none",color:g.done?"var(--ink-500)":"var(--ink-900)"}}>{g.g}</span>
-            </label>
-          ))}
+          <div className="h3" style={{marginBottom:12}}>الأهداف</div>
+          <textarea className="input" style={{minHeight:110,padding:12,resize:"vertical",fontSize:13,lineHeight:1.55}}
+            value={goals.map(g=>g.g).join("\n")}
+            onChange={e=>update({ goals: e.target.value.split("\n").map(line=>({ g: line, done:false })) })}
+            placeholder="اكتب أهداف الجلسة — هدف في كل سطر…"/>
+          <div className="muted" style={{fontSize:11.5,marginTop:8}}>تُحفظ مع الجلسة في سجل المريض.</div>
         </div>
 
         <div className="card card-pad">
@@ -708,7 +700,7 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
             <I.Check size={14}/> إنهاء الجلسة وتسجيلها
           </button>
           <div className="muted" style={{fontSize:11.5,marginTop:8,textAlign:"center"}}>
-            الإنهاء يسجّل الجلسة على الخطة ويُحدّث عدد الجلسات المكتملة والمتبقية تلقائيًا.
+            الإنهاء يسجّل الجلسة في سجل المريض ويُحدّث عدد الجلسات تلقائيًا.
           </div>
         </div>
       </div>
