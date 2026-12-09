@@ -450,6 +450,10 @@ function PhysioSessionForm({ onBack }) {
   // diagnosis). null = nothing saved yet. Used to avoid writing a duplicate
   // history row when the form hasn't actually changed.
   const savedRef = React.useRef(null);
+  // Synchronous in-flight guard. The `saving` STATE is stale inside rapid
+  // click handlers (two clicks in the same tick both read the old value), so
+  // a quick double-click used to write two rows. A ref flips immediately.
+  const savingRef = React.useRef(false);
 
   // Load the patient's saved diagnosis history from the database.
   const loadHistory = React.useCallback(async () => {
@@ -505,15 +509,16 @@ function PhysioSessionForm({ onBack }) {
   }
 
   async function save() {
+    if (savingRef.current || saving) return; // block re-entry (incl. rapid double-click)
     if (!therapistId) { window.showToast && window.showToast("اختر الأخصائي المسؤول", "error"); return; }
     if (!patientId)   { window.showToast && window.showToast("اختر المريض", "error"); return; }
-    if (saving) return;
     // Don't record a duplicate: only save when the diagnosis actually changed
     // since the last saved version.
     if (savedRef.current && physioEqual(form, savedRef.current)) {
       window.showToast && window.showToast("لا يوجد تغيير في التشخيص لحفظه", "info");
       return;
     }
+    savingRef.current = true; // flips synchronously — a second click now bails
     setSaving(true);
     // Keep a local draft too (offline resilience / instant reopen).
     try { localStorage.setItem(physioStoreKey(patientId), JSON.stringify(form)); } catch (_) {}
@@ -529,7 +534,7 @@ function PhysioSessionForm({ onBack }) {
       } else {
         window.showToast && window.showToast((res && res.error) || "تعذّر الحفظ في قاعدة البيانات (حُفظ محليًا فقط)", "error");
       }
-    } finally { setSaving(false); }
+    } finally { savingRef.current = false; setSaving(false); }
   }
 
   // Load a past diagnosis from history back into the form (read/continue).
