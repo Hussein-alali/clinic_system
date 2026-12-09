@@ -412,6 +412,26 @@ const PhysioTA = (props) => (
     }}/>
 );
 
+// Deep value-equality for the diagnosis form snapshot (nested objects like
+// modalities / traction rows, and the markers array). Used to skip saving a
+// new history row when nothing actually changed since the last save.
+function physioEqual(a, b) {
+  if (a === b) return true;
+  if (a == null || b == null) return a === b;
+  if (typeof a !== "object" || typeof b !== "object") return a === b;
+  const aArr = Array.isArray(a), bArr = Array.isArray(b);
+  if (aArr !== bArr) return false;
+  if (aArr) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!physioEqual(a[i], b[i])) return false;
+    return true;
+  }
+  const ak = Object.keys(a), bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (const k of ak) { if (!Object.prototype.hasOwnProperty.call(b, k)) return false; if (!physioEqual(a[k], b[k])) return false; }
+  return true;
+}
+
 function PhysioSessionForm({ onBack }) {
   window.useDataVersion && window.useDataVersion();
 
@@ -426,6 +446,10 @@ function PhysioSessionForm({ onBack }) {
   const [form, setForm] = React.useState(PHYSIO_EMPTY);
   const [saving, setSaving]   = React.useState(false);
   const [history, setHistory] = React.useState([]);
+  // Snapshot of what is already PERSISTED for this patient (the last saved
+  // diagnosis). null = nothing saved yet. Used to avoid writing a duplicate
+  // history row when the form hasn't actually changed.
+  const savedRef = React.useRef(null);
 
   // Load the patient's saved diagnosis history from the database.
   const loadHistory = React.useCallback(async () => {
@@ -439,12 +463,17 @@ function PhysioSessionForm({ onBack }) {
   // nothing yet (e.g. offline or never saved).
   React.useEffect(() => {
     let alive = true;
+    savedRef.current = null; // nothing confirmed persisted until the DB answers
     (async () => {
       try {
         if (patientId && window.PhysioSessions) {
           const latest = await window.PhysioSessions.latest(patientId);
           if (alive && latest && latest.data) {
-            setForm({ ...PHYSIO_EMPTY, ...latest.data });
+            const loaded = { ...PHYSIO_EMPTY, ...latest.data };
+            setForm(loaded);
+            // Mark this exact snapshot as already saved, so pressing «حفظ»
+            // without changes won't create a duplicate history row.
+            savedRef.current = loaded;
             if (latest.therapist_id) setTherapistId(latest.therapist_id);
             return;
           }
@@ -479,6 +508,12 @@ function PhysioSessionForm({ onBack }) {
     if (!therapistId) { window.showToast && window.showToast("اختر الأخصائي المسؤول", "error"); return; }
     if (!patientId)   { window.showToast && window.showToast("اختر المريض", "error"); return; }
     if (saving) return;
+    // Don't record a duplicate: only save when the diagnosis actually changed
+    // since the last saved version.
+    if (savedRef.current && physioEqual(form, savedRef.current)) {
+      window.showToast && window.showToast("لا يوجد تغيير في التشخيص لحفظه", "info");
+      return;
+    }
     setSaving(true);
     // Keep a local draft too (offline resilience / instant reopen).
     try { localStorage.setItem(physioStoreKey(patientId), JSON.stringify(form)); } catch (_) {}
@@ -487,6 +522,8 @@ function PhysioSessionForm({ onBack }) {
         ? await window.PhysioSessions.save(patientId, therapistId, form)
         : { ok: false, error: "غير متاح" };
       if (res && res.ok) {
+        // This snapshot is now the persisted one — further saves need a change.
+        try { savedRef.current = JSON.parse(JSON.stringify(form)); } catch (_) { savedRef.current = form; }
         window.showToast && window.showToast("تم حفظ التشخيص في سجل المريض", "success");
         await loadHistory();
       } else {
