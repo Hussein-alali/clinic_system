@@ -1120,4 +1120,4 @@ function SubstituteModal({ onClose }){
   );
 }
 
-Object.assign(window, { ConcurrentSessions, SessionDetail, SubstituteModal });
+Object.assign(window, { ConcurrentSessions, SessionDetail, SubstituteModal, PatientFileModal });

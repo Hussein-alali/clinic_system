@@ -98,122 +98,94 @@ function exportReportExcel({ filename, sheetName = "التقرير", title, filt
 function Treatments({ go }) {
   window.useDataVersion && window.useDataVersion();
   const [view, setView] = React.useState("list");
-  const [selected, setSelected] = React.useState(null);
-  const [records, setRecords] = React.useState([]);
-  const [loadingRecords, setLoadingRecords] = React.useState(true);
+  const [editPatientId, setEditPatientId] = React.useState(""); // patient to open in the diagnosis form
+  const [diags, setDiags] = React.useState([]);     // all saved physio diagnoses
+  const [loading, setLoading] = React.useState(true);
+  const [busyId, setBusyId] = React.useState("");
 
-  // Real treatment records from PostgreSQL — one row per saved treatment
-  // (created blank or from a template). No derived/fabricated fixtures.
+  // The diagnoses the clinic actually saves live in `physio_sessions`
+  // (شاشة «التشخيص»), NOT the legacy treatments/plans table — so the list is
+  // built from them. One row per patient = their LATEST (final) diagnosis.
   const reload = React.useCallback(async () => {
-    if (!window.TreatmentsAPI) { setLoadingRecords(false); return; }
-    const res = await window.TreatmentsAPI.list({ limit: 500 });
-    setRecords(res.rows || []);
-    setLoadingRecords(false);
+    if (!window.PhysioSessions || !window.PhysioSessions.listAll) { setLoading(false); return; }
+    try { setDiags(await window.PhysioSessions.listAll()); }
+    catch (e) { console.warn("load diagnoses failed", e); setDiags([]); }
+    finally { setLoading(false); }
   }, []);
   React.useEffect(() => {
     reload();
     const onUpd = () => reload();
-    window.addEventListener('kinetic:treatments-updated', onUpd);
-    return () => window.removeEventListener('kinetic:treatments-updated', onUpd);
+    window.addEventListener('kinetic:physio-updated', onUpd);
+    return () => window.removeEventListener('kinetic:physio-updated', onUpd);
   }, [reload]);
 
-  // Derive the plan rows in one memoized pass. Two indices are built once
-  // per data change so each record's session-heuristic and patient lookup
-  // are O(1) instead of O(N) — a big win when the DB fills up (used to be
-  // records×sessions + records×patients on every kinetic:data-updated tick).
-  const plans = React.useMemo(() => {
-    const sessions = DATA.sessions || [];
-    const patients = DATA.patients || [];
-    const sessionsByPatient = new Map();
-    for (const s of sessions) {
-      if ((s.status || "completed") === "in_progress") continue;
-      let arr = sessionsByPatient.get(s.patient_id);
-      if (!arr) { arr = []; sessionsByPatient.set(s.patient_id, arr); }
-      arr.push(s);
-    }
+  // Latest diagnosis per patient (listAll is already newest-first), plus a
+  // per-patient count so the table can show how many were recorded.
+  const rows = React.useMemo(() => {
     const patientsById = new Map();
-    for (const p of patients) patientsById.set(p.patient_id || p.id, p);
-    return records.map(t => {
-      const total = Number(t.estimated_sessions) || 0;
-      // completed_sessions is maintained by the DB trigger from linked
-      // sessions. Legacy sessions logged before linking existed carry no
-      // treatment_id, so fall back to the old per-patient heuristic.
-      const linkedDone = Number(t.completed_sessions) || 0;
-      let heuristicDone = 0;
-      if (linkedDone <= 0) {
-        const bucket = sessionsByPatient.get(t.patient_id);
-        if (bucket) {
-          if (t.treatment_date) {
-            for (const s of bucket) if (!s.date || s.date >= t.treatment_date) heuristicDone++;
-          } else {
-            heuristicDone = bucket.length;
-          }
-        }
+    for (const p of (DATA.patients || [])) patientsById.set(p.patient_id || p.id, p);
+    const thName = (id) => {
+      const t = (DATA.therapists || []).find(x => (x.staff_id || x.id) === id);
+      return t ? (t.name || "") : "";
+    };
+    const seen = new Map(); // patient_id → row (first seen = latest)
+    const counts = new Map();
+    for (const r of diags) {
+      counts.set(r.patient_id, (counts.get(r.patient_id) || 0) + 1);
+      if (!seen.has(r.patient_id)) {
+        const pr = patientsById.get(r.patient_id);
+        const d = r.data || {};
+        seen.set(r.patient_id, {
+          id: r.id,
+          patient_id: r.patient_id,
+          patient: (pr && pr.name) || r.patient_id,
+          diag: (d.diagnosis && String(d.diagnosis).trim()) || "—",
+          therapist: thName(r.therapist_id) || r.created_by_name || "—",
+          updated: r.created_at ? new Date(r.created_at).toLocaleDateString("ar-EG") : "—",
+          raw: r,
+        });
       }
-      const done = linkedDone > 0 ? linkedDone : heuristicDone;
-      const progress = total ? Math.min(100, Math.round(done / total * 100)) : 0;
-      const patientRow = patientsById.get(t.patient_id);
-      const updatedAt = t.updated_at || t.created_at;
-      return {
-        id: t.treatment_id,
-        patient: t.patient_name || (patientRow && patientRow.name) || t.patient_id,
-        diag: t.diagnosis || "—",
-        therapist: t.therapist_name || t.therapist_id || "—",
-        goals: Array.isArray(t.goals) ? t.goals.length : 0,
-        progress,
-        sessions: total ? `${done}/${total}` : String(done),
-        status: t.status === "completed" || (progress >= 100 && total) ? "مكتمل"
-              : t.status === "draft" ? "مسودة" : "نشط",
-        updated: updatedAt ? new Date(updatedAt).toLocaleDateString("ar-EG") : "—",
-        p: patientRow || { patient_id: t.patient_id, name: t.patient_name || t.patient_id },
-        t,
-      };
-    });
-  }, [records, DATA.sessions, DATA.patients]);
-
-  // Single pass for the header/stat counts — previously plans.filter ran
-  // four separate times over the whole array on every render.
-  const planStats = React.useMemo(() => {
-    let active = 0, drafts = 0, done = 0, progressSum = 0;
-    for (const p of plans) {
-      if (p.status === "نشط") active++;
-      else if (p.status === "مسودة") drafts++;
-      else if (p.status === "مكتمل") done++;
-      progressSum += p.progress;
     }
-    const avgProgress = plans.length ? Math.round(progressSum / plans.length) : 0;
-    return { active, drafts, done, avgProgress };
-  }, [plans]);
-  const avgProgress = planStats.avgProgress;
+    const out = Array.from(seen.values());
+    out.forEach(x => { x.count = counts.get(x.patient_id) || 1; });
+    return out;
+  }, [diags, DATA.patients, DATA.therapists]);
 
-  // Only admins and doctors may delete a plan (mirrors the delete_treatment RPC).
+  const stats = React.useMemo(() => ({
+    patients: rows.length,
+    total: diags.length,
+    last: diags[0] && diags[0].created_at ? new Date(diags[0].created_at).toLocaleDateString("ar-EG") : "—",
+  }), [rows, diags]);
+
+  // Only admins and doctors may delete a diagnosis.
   const role = (window.ME && window.ME.role) || "";
   const canDelete = role === "مدير" || role === "admin" || role === "طبيب" || role === "doctor";
 
-  // Permanently delete a plan: confirm → delete on the server → toast → the
-  // 'kinetic:treatments-updated' event fired by the RPC wrapper reloads the
-  // list and its stats. Linked sessions are unlinked server-side, not lost.
-  async function onDeletePlan(plan) {
-    if (!window.TreatmentsAPI || !window.TreatmentsAPI.delete) return;
-    const msg = `حذف خطة العلاج «${plan.diag}» للمريض ${plan.patient}؟\n`
-      + "لن تُحذف الجلسات المرتبطة — سيُلغى ربطها فقط. لا يمكن التراجع عن هذا الإجراء.";
-    if (!window.confirm(msg)) return;
-    try {
-      const res = await window.TreatmentsAPI.delete(plan.id);
-      const n = res && res.sessions_unlinked ? res.sessions_unlinked : 0;
-      window.showToast && window.showToast(
-        n > 0 ? `تم حذف الخطة وإلغاء ربط ${n} جلسة` : "تم حذف الخطة", "success");
-      if (view === "detail") setView("list");
-      setSelected(null);
-      reload();
-    } catch (e) {
-      console.warn("delete treatment failed", e);
-      window.showToast && window.showToast(e.message || "تعذّر حذف الخطة", "error");
-    }
+  function openEdit(row) {
+    setEditPatientId(row.patient_id);
+    setView("physio-session");
   }
 
-  if (view === "detail" && selected) return <TreatmentPlanDetail plan={selected} onBack={()=>setView("list")} canDelete={canDelete} onDelete={()=>onDeletePlan(selected)}/>;
-  if (view === "physio-session") return <PhysioSessionForm onBack={()=>setView("list")}/>;
+  // Delete one patient's LATEST (final) diagnosis. The previous one, if any,
+  // then becomes the shown diagnosis.
+  async function onDelete(row) {
+    if (!window.PhysioSessions || !window.PhysioSessions.remove) return;
+    if (!window.confirm(`حذف آخر تشخيص للمريض ${row.patient}؟\nلا يمكن التراجع عن هذا الإجراء.`)) return;
+    setBusyId(row.id);
+    try {
+      const res = await window.PhysioSessions.remove(row.id);
+      if (res && res.ok) window.showToast && window.showToast("تم حذف التشخيص", "success");
+      else window.showToast && window.showToast((res && res.error) || "تعذّر حذف التشخيص", "error");
+      await reload();
+    } catch (e) {
+      console.warn("delete diagnosis failed", e);
+      window.showToast && window.showToast(e.message || "تعذّر حذف التشخيص", "error");
+    } finally { setBusyId(""); }
+  }
+
+  if (view === "physio-session") {
+    return <PhysioSessionForm initialPatientId={editPatientId} onBack={()=>{ setEditPatientId(""); setView("list"); reload(); }}/>;
+  }
 
   return (
     <Page>
@@ -221,56 +193,43 @@ function Treatments({ go }) {
         <div>
           <div className="crumb"><span>الرئيسية</span><I.Chevron size={11}/><span>التشخيص</span></div>
           <div className="h1">التشخيص</div>
-          <div className="muted" style={{fontSize:13.5,marginTop:4}}>{planStats.active} نشط · {planStats.drafts} مسودات · متوسط التقدم {avgProgress}%</div>
+          <div className="muted" style={{fontSize:13.5,marginTop:4}}>{stats.patients} مريض لديه تشخيص · {stats.total} تشخيص مسجّل</div>
         </div>
         <div className="page-actions">
-          <button className="btn btn-blue" onClick={()=>setView("physio-session")}><I.Activity size={14}/> تشخيص</button>
+          <button className="btn btn-blue" onClick={()=>{ setEditPatientId(""); setView("physio-session"); }}><I.Activity size={14}/> تشخيص</button>
         </div>
       </div>
 
       <div className="grid-3" style={{marginBottom:18}}>
-        <StatCard label="تشخيصات نشطة" value={planStats.active} accent="#7BBDE8" icon={<I.Clipboard size={15}/>}/>
-        <StatCard label="تشخيصات مكتملة" value={String(planStats.done)} accent="#3FA984" icon={<I.Check size={15}/>}/>
-        <StatCard label="متوسط التقدّم" value={`${avgProgress}%`} accent="#7E6BD3" icon={<I.Activity size={15}/>}/>
+        <StatCard label="مرضى لديهم تشخيص" value={String(stats.patients)} accent="#7BBDE8" icon={<I.Clipboard size={15}/>}/>
+        <StatCard label="إجمالي التشخيصات" value={String(stats.total)} accent="#3FA984" icon={<I.Check size={15}/>}/>
+        <StatCard label="آخر تشخيص" value={stats.last} accent="#7E6BD3" icon={<I.Activity size={15}/>}/>
       </div>
 
       <div className="card" style={{overflow:"hidden"}}>
         <div className="tbl-scroll">
         <table className="tbl">
-          <thead><tr><th>الخطة</th><th>المريض</th><th>التشخيص</th><th>الأخصائي</th><th>التقدّم</th><th>الجلسات</th><th>الحالة</th><th>آخر تحديث</th>{canDelete && <th></th>}</tr></thead>
+          <thead><tr><th>المريض</th><th>التشخيص (النهائي)</th><th>الأخصائي</th><th>عدد التشخيصات</th><th>آخر تحديث</th><th>إجراءات</th></tr></thead>
           <tbody>
-            {plans.length===0 && !loadingRecords && (
-              <tr><td colSpan={canDelete?9:8}><EmptyState icon={<I.Clipboard size={22}/>} title="لا تشخيصات بعد" body="ستظهر التشخيصات هنا بعد إنشائها."/></td></tr>
+            {rows.length===0 && !loading && (
+              <tr><td colSpan={6}><EmptyState icon={<I.Clipboard size={22}/>} title="لا تشخيصات بعد" body="ستظهر التشخيصات هنا بعد حفظها من شاشة «التشخيص»."/></td></tr>
             )}
-            {plans.map(p=>(
-              <tr key={p.id} data-clickable="true" tabIndex={0} onClick={()=>{setSelected(p);setView("detail")}} onKeyDown={e=>{ if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelected(p);setView("detail");} }}>
-                <td className="mono" style={{fontWeight:600}}>{p.id}</td>
-                <td>{p.patient}</td>
-                <td>{p.diag}</td>
-                <td>{p.therapist}</td>
-                <td>
-                  <div style={{display:"flex",alignItems:"center",gap:8}}>
-                    <div style={{flex:1,maxWidth:100,height:5,background:"var(--ink-100)",borderRadius:999,overflow:"hidden"}}>
-                      <div style={{height:"100%",width:`${p.progress}%`,background:p.progress===100?"var(--green)":"var(--blue-500)"}}/>
-                    </div>
-                    <span className="mono" style={{fontSize:11.5}}>{p.progress}%</span>
+            {rows.map(r=>(
+              <tr key={r.id} data-clickable="true" tabIndex={0} onClick={()=>openEdit(r)} onKeyDown={e=>{ if(e.key==="Enter"||e.key===" "){e.preventDefault();openEdit(r);} }}>
+                <td style={{fontWeight:600}}>{r.patient}</td>
+                <td>{r.diag}</td>
+                <td>{r.therapist}</td>
+                <td className="mono" style={{textAlign:"center"}}>{r.count}</td>
+                <td className="muted">{r.updated}</td>
+                <td style={{textAlign:"left"}} onClick={e=>e.stopPropagation()}>
+                  <div style={{display:"flex",gap:6,justifyContent:"flex-start"}}>
+                    <button className="btn btn-secondary btn-icon" title="تعديل التشخيص" onClick={(e)=>{e.stopPropagation();openEdit(r);}}><I.Edit size={13}/></button>
+                    {canDelete && (
+                      <button className="btn btn-ghost btn-icon" title="حذف التشخيص" disabled={busyId===r.id}
+                        onClick={(e)=>{e.stopPropagation();onDelete(r);}}><I.Trash size={13}/></button>
+                    )}
                   </div>
                 </td>
-                <td className="mono">{p.sessions}</td>
-                <td>
-                  <span className={"badge " + (p.status==="نشط"?"b-blue":p.status==="مكتمل"?"b-green":"b-grey")}>
-                    <span className="dot"></span>{p.status}
-                  </span>
-                </td>
-                <td className="muted">{p.updated}</td>
-                {canDelete && (
-                  <td style={{textAlign:"left"}} onClick={e=>e.stopPropagation()}>
-                    <button className="btn btn-ghost btn-icon" title="حذف الخطة"
-                      onClick={(e)=>{e.stopPropagation();onDeletePlan(p);}}>
-                      <I.Trash size={13}/>
-                    </button>
-                  </td>
-                )}
               </tr>
             ))}
           </tbody>
@@ -432,7 +391,7 @@ function physioEqual(a, b) {
   return true;
 }
 
-function PhysioSessionForm({ onBack }) {
+function PhysioSessionForm({ onBack, initialPatientId }) {
   window.useDataVersion && window.useDataVersion();
 
   const patients   = React.useMemo(
@@ -441,7 +400,7 @@ function PhysioSessionForm({ onBack }) {
   );
   const therapists = React.useMemo(() => DATA.therapists || [], [DATA.therapists]);
 
-  const [patientId, setPatientId]     = React.useState("");
+  const [patientId, setPatientId]     = React.useState(initialPatientId || "");
   const [therapistId, setTherapistId] = React.useState("");
   const [form, setForm] = React.useState(PHYSIO_EMPTY);
   const [saving, setSaving]   = React.useState(false);
@@ -1158,6 +1117,7 @@ function SessionHistoryList() {
 function SessionTimeline({ mini, p }) {
   window.useDataVersion && window.useDataVersion();
   const [notesModal, setNotesModal] = React.useState(null);
+  const [diagModal, setDiagModal]   = React.useState(null); // session row → show patient's diagnosis history
   // Only admins and the owning therapist may delete a session (the sessions
   // RLS policy enforces "own" server-side; the button is hidden for roles
   // that never pass it).
@@ -1196,7 +1156,7 @@ function SessionTimeline({ mini, p }) {
       {rows.map((s,i)=>(
         <div key={s.id || i} className="rgrid sess-row" style={{
           padding:"16px 22px", borderBottom:i<rows.length-1?"1px solid var(--ink-100)":"none",
-          "--gtc":"56px 1fr 110px 130px", gap:16, alignItems:"center"
+          "--gtc":"56px 1fr 100px 220px", gap:16, alignItems:"center"
         }}>
           <div style={{textAlign:"center"}}>
             <div className="mono" style={{fontSize:20,fontWeight:600,color:"var(--blue-700)"}}>#{s.session ?? s.session_number ?? "—"}</div>
@@ -1219,25 +1179,58 @@ function SessionTimeline({ mini, p }) {
             <div className="mono" style={{fontSize:18,fontWeight:600, color: s.pain<=3?"var(--green)":s.pain<=6?"var(--amber)":"var(--red)"}}>{s.pain}/10</div>
             <div style={{fontSize:11,color:"var(--ink-500)"}}>{s.mood}</div>
           </div>
-          <div style={{textAlign:"right",display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center"}}>
-            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>setNotesModal(s)}>عرض الملاحظات <I.ArrowRight size={11}/></button>
+          <div style={{textAlign:"right",display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap"}}>
+            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>setNotesModal(s)}>عرض الملاحظات</button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal(s)} title="تشخيصات المريض السابقة"><I.Clipboard size={12}/> التشخيص</button>
             {canDelete && (
               <button className="btn btn-ghost btn-icon" title="حذف الجلسة" onClick={()=>onDeleteSession(s)}><I.Trash size={13}/></button>
             )}
           </div>
         </div>
       ))}
-      {notesModal && (
-        <Modal title={`ملاحظات الجلسة #${notesModal.session}`} onClose={()=>setNotesModal(null)}>
-          <div style={{fontSize:13,color:"var(--ink-700)",lineHeight:1.7,marginBottom:12}}>{notesModal.notes}</div>
-          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            {(notesModal.done||[]).map(d=><span key={d} className="badge b-green"><I.Check size={10}/>{d}</span>)}
-          </div>
-          <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid var(--ink-100)",display:"flex",justifyContent:"space-between",fontSize:12,color:"var(--ink-500)"}}>
-            <span>التاريخ: {notesModal.date}</span>
-            <span>مستوى الألم: {notesModal.pain}/10 · {notesModal.mood}</span>
-          </div>
-        </Modal>
+      {notesModal && (() => {
+        const noteText = String(notesModal.notes || notesModal.session_notes || "").trim();
+        const goalsList = (Array.isArray(notesModal.goals) ? notesModal.goals : [])
+          .map(g => (g && (g.g || g.text || (typeof g === "string" ? g : ""))) || "").map(x => String(x).trim()).filter(Boolean);
+        const doneList = Array.isArray(notesModal.done) ? notesModal.done : [];
+        const nothing = !noteText && goalsList.length === 0 && doneList.length === 0;
+        return (
+          <Modal open title={`جلسة #${notesModal.session ?? notesModal.session_number ?? "—"} — ${notesModal.patient || (p && p.name) || ""}`} onClose={()=>setNotesModal(null)}>
+            <div style={{marginBottom: goalsList.length || doneList.length ? 16 : 6}}>
+              <div className="label" style={{marginBottom:4}}>ملاحظات الجلسة</div>
+              <div style={{fontSize:13,color: noteText ? "var(--ink-800)" : "var(--ink-400)",lineHeight:1.7,whiteSpace:"pre-wrap"}}>
+                {noteText || "لا ملاحظات مكتوبة لهذه الجلسة."}
+              </div>
+            </div>
+            {goalsList.length > 0 && (
+              <div style={{marginBottom:16}}>
+                <div className="label" style={{marginBottom:4}}>الأهداف</div>
+                <ul style={{margin:0,paddingInlineStart:18,fontSize:13,color:"var(--ink-800)",lineHeight:1.8}}>
+                  {goalsList.map((g,i)=><li key={i}>{g}</li>)}
+                </ul>
+              </div>
+            )}
+            {doneList.length > 0 && (
+              <div style={{marginBottom:6}}>
+                <div className="label" style={{marginBottom:6}}>تمارين مكتملة</div>
+                <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                  {doneList.map(d=><span key={d} className="badge b-green"><I.Check size={10}/>{d}</span>)}
+                </div>
+              </div>
+            )}
+            {nothing && <div className="muted" style={{fontSize:12.5}}>لم تُسجَّل ملاحظات أو أهداف لهذه الجلسة.</div>}
+            <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid var(--ink-100)",display:"flex",justifyContent:"space-between",fontSize:12,color:"var(--ink-500)"}}>
+              <span>التاريخ: {notesModal.date}</span>
+              <span>مستوى الألم: {notesModal.pain}/10 · {notesModal.mood}</span>
+            </div>
+          </Modal>
+        );
+      })()}
+      {diagModal && window.PatientFileModal && (
+        <window.PatientFileModal
+          pid={diagModal.patient_id || (p && (p.patient_id || p.id))}
+          name={diagModal.patient || (p && p.name) || ""}
+          onClose={()=>setDiagModal(null)}/>
       )}
     </div>
   );

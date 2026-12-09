@@ -2341,10 +2341,32 @@ async function latestPhysioSession(patientId) {
   return rows[0] || null;
 }
 
+// Every saved diagnosis across all patients, newest first. Powers the
+// diagnoses table (one latest row per patient is derived in the UI).
+async function listAllPhysioSessions() {
+  if (!sb) return [];
+  const { data, error } = await sb.from("physio_sessions")
+    .select("*").order("created_at", { ascending: false });
+  if (error) { console.warn("listAllPhysioSessions failed", error.message || error); return []; }
+  return Array.isArray(data) ? data : [];
+}
+
+// Delete one saved diagnosis row by id.
+async function removePhysioSession(id) {
+  if (!id) return { ok: false, error: "معرّف التشخيص مفقود" };
+  if (!sb) return { ok: false, error: "لم يتم تكوين قاعدة البيانات" };
+  const { error } = await sb.from("physio_sessions").delete().eq("id", id);
+  if (error) { console.warn("removePhysioSession failed", error.message || error); return { ok: false, error: error.message || "تعذّر الحذف" }; }
+  window.dispatchEvent(new CustomEvent("kinetic:physio-updated"));
+  return { ok: true };
+}
+
 const PhysioSessions = {
-  save:   savePhysioSession,
-  list:   listPhysioSessions,
-  latest: latestPhysioSession,
+  save:    savePhysioSession,
+  list:    listPhysioSessions,
+  latest:  latestPhysioSession,
+  listAll: listAllPhysioSessions,
+  remove:  removePhysioSession,
 };
 window.PhysioSessions = PhysioSessions;
 
