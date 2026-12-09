@@ -887,7 +887,7 @@ const DATA_TABLES = {
                 cols: ["staff_id","name","role","phone","email","auth_uid","status","created_by","created_at"] },
   therapists: { key: "therapists", pk: "id",          ls: "kinetic.therapists",
                 cols: ["id","name","spec","load","max","color","department_id","phone","email",
-                       "license_number","notes","active","auth_uid","created_at","updated_at"] },
+                       "license_number","notes","active","gender","auth_uid","created_at","updated_at"] },
   departments:{ key: "departments",pk: "id",          ls: "kinetic.departments",
                 cols: ["id","name_ar","name_en","description","icon","color","sort_order","active"] },
   doctors:    { key: "doctors",    pk: "id",          ls: "kinetic.doctors",
