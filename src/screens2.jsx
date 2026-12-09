@@ -3098,6 +3098,9 @@ function finSessionRows(from, to, provider, patientById, subByPatient, methodByP
     const paid = Number(sub.paid) || 0;
     return {
       id: s.id || s.session_id,
+      patient_id: s.patient_id,
+      subscription_id: sub.subscription_id || sub.id || null,
+      therapist_id: s.therapist_id || null,
       date: String(s.date || s.created_at || "").slice(0, 10),
       patient: s.patient || p.name || "—",
       provider: finProviderOf(s, patientById),
@@ -3135,10 +3138,28 @@ function finExpenseRows(from, to) {
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
+// A reusable "edit / delete" actions column for report tables. Kept separate
+// from the export columns so the exported sheet stays data-only.
+function finActionsColumn(onEdit, onDelete, busyId) {
+  return {
+    key: "__actions", label: "إجراءات", type: "text", width: 10,
+    render: (r) => (
+      <div style={{ display: "flex", gap: 6, justifyContent: "flex-start" }}>
+        <button className="btn btn-ghost" style={{ padding: "4px 8px", fontSize: 12 }} title="تعديل"
+          onClick={() => onEdit(r)}><I.Edit size={13} /></button>
+        <button className="btn btn-ghost" style={{ padding: "4px 8px", fontSize: 12, color: "var(--red)" }} title="حذف"
+          disabled={busyId === r.id} onClick={() => onDelete(r)}><I.Trash size={13} /></button>
+      </div>
+    ),
+  };
+}
+
 // Shared card: the period's expenses as a proper table (date / item / method /
-// by / amount) with an Excel export button. Used by all three report tabs.
+// by / amount) with Excel export, plus per-row edit + delete.
 function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
   const [page, setPage] = React.useState(1);
+  const [editExp, setEditExp] = React.useState(null);
+  const [busyId, setBusyId] = React.useState("");
   React.useEffect(() => { setPage(1); }, [from, to]);
   const rows = React.useMemo(() => finExpenseRows(from, to), [from, to, DATA.expenses]);
   const columns = finExpenseColumns();
@@ -3150,6 +3171,19 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
     });
     if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} مصروفًا إلى Excel`, "success");
   }
+  async function onDelete(r) {
+    if (!window.confirm(`حذف مصروف «${r.item}» بمبلغ ${finFmtK(r.amount)}؟`)) return;
+    if (!window.KineticData) return;
+    setBusyId(r.id);
+    try {
+      await window.KineticData.remove("expenses", r.id);
+      window.showToast && window.showToast("تم حذف المصروف", "success");
+    } catch (e) {
+      console.warn("delete expense failed", e);
+      window.showToast && window.showToast(e.message || "تعذّر حذف المصروف", "error");
+    } finally { setBusyId(""); }
+  }
+  const tableColumns = [...columns, finActionsColumn(setEditExp, onDelete, busyId)];
   return (
     <div className="card card-pad" style={{ marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
@@ -3159,8 +3193,152 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
           <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
         </div>
       </div>
-      <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty="لا مصروفات مسجّلة في هذه الفترة." />
+      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا مصروفات مسجّلة في هذه الفترة." />
+      {editExp && window.ExpenseModal && (
+        <window.ExpenseModal
+          expense={{ expense_id: editExp.id, amount: editExp.amount, item: editExp.item, method: editExp.method, date: editExp.date }}
+          onClose={() => setEditExp(null)} onSaved={() => setEditExp(null)} />
+      )}
     </div>
+  );
+}
+
+// Shared session detail table (date / patient / provider / session # / package /
+// amount / paid / due / method) with Excel export and per-row edit + delete.
+// Used by the daily, monthly and yearly reports so all three behave the same.
+function SessionDetailTable({ rows, fileBase, titleAr, filterSummary, title = "تفاصيل الجلسات" }) {
+  const [page, setPage] = React.useState(1);
+  const [editRow, setEditRow] = React.useState(null);
+  const [busyId, setBusyId] = React.useState("");
+  React.useEffect(() => { setPage(1); }, [rows]);
+  const columns = finSessionColumns();
+  function doExport() {
+    const ok = exportReportExcel({
+      filename: `${fileBase}-جلسات.xlsx`, sheetName: "تفاصيل الجلسات",
+      title: `${titleAr} — تفاصيل الجلسات`, filters: filterSummary || [], columns, rows,
+    });
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
+  }
+  async function onDelete(r) {
+    if (!window.confirm(`حذف جلسة ${r.patient}${r.session ? ` (جلسة ${r.session})` : ""} بتاريخ ${r.date}؟`)) return;
+    if (!window.KineticData) return;
+    setBusyId(r.id);
+    try {
+      await window.KineticData.remove("sessions", r.id);
+      window.dispatchEvent(new CustomEvent("kinetic:treatments-updated"));
+      window.showToast && window.showToast("تم حذف الجلسة", "success");
+    } catch (e) {
+      console.warn("delete session failed", e);
+      window.showToast && window.showToast(e.message || "تعذّر حذف الجلسة", "error");
+    } finally { setBusyId(""); }
+  }
+  const tableColumns = [...columns, finActionsColumn(setEditRow, onDelete, busyId)];
+  return (
+    <div className="card card-pad" style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+        <div className="h2">{title}</div>
+        <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+      </div>
+      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
+      {editRow && <SessionEditModal row={editRow} onClose={() => setEditRow(null)} onSaved={() => setEditRow(null)} />}
+    </div>
+  );
+}
+
+// Edit one session row from the reports: its own fields (date / provider /
+// session number) and, clearly flagged as package-level, the patient's paid
+// amount + payment method (which update the subscription + invoice, so they
+// affect every session row of that patient).
+function SessionEditModal({ row, onClose, onSaved }) {
+  const therapists = (DATA.therapists || []).filter(t => t.active !== false);
+  const [date, setDate]       = React.useState(row.date || "");
+  const [therId, setTherId]   = React.useState(row.therapist_id || "");
+  const [num, setNum]         = React.useState(row.session != null ? String(row.session) : "");
+  const [paid, setPaid]       = React.useState(String(row.paid ?? ""));
+  const [method, setMethod]   = React.useState(row.method && row.method !== "—" ? row.method : "");
+  const [saving, setSaving]   = React.useState(false);
+  const methods = window.PAYMENT_METHODS || ["كاش", "فودافون كاش", "انستاباي", "تحويل بنكي", "فيزا"];
+
+  async function save() {
+    if (!window.KineticData) { onClose(); return; }
+    setSaving(true);
+    try {
+      // 1) The session's own fields.
+      const therRow = therId ? therapists.find(t => t.id === therId) : null;
+      await window.KineticData.upsert("sessions", {
+        session_id: row.id,
+        date,
+        therapist_id: therId || null,
+        therapist: therRow ? therRow.name : undefined,     // local display alias
+        session_number: num === "" ? null : parseInt(num, 10) || null,
+        session: num === "" ? null : parseInt(num, 10) || null,
+      });
+      // 2) Package-level money: update the patient's subscription + latest invoice.
+      const newPaid = Math.max(0, Number(paid) || 0);
+      if (row.subscription_id && (newPaid !== row.paid || method)) {
+        const price = Number(row.amount) || 0;
+        await window.KineticData.upsert("subscriptions", {
+          subscription_id: row.subscription_id,
+          paid: newPaid,
+          status: price > 0 && newPaid >= price ? "paid" : "active",
+        });
+      }
+      if (method || newPaid !== row.paid) {
+        const inv = (DATA.payments || [])
+          .filter(v => v.patient_id === row.patient_id)
+          .sort((a, b) => String(b.date || b.created_at || "").localeCompare(String(a.date || a.created_at || "")))[0];
+        if (inv) {
+          const price = Number(inv.amount) || Number(row.amount) || 0;
+          await window.KineticData.upsert("payments", {
+            invoice_id: inv.invoice_id || inv.id,
+            paid: newPaid,
+            payment_method: method || inv.method || null,
+            status: price > 0 && newPaid >= price ? "مدفوع" : (newPaid > 0 ? "جزئي" : "معلّق"),
+          });
+        }
+      }
+      window.dispatchEvent(new CustomEvent("kinetic:treatments-updated"));
+      window.showToast && window.showToast("تم تعديل الجلسة", "success");
+      onSaved && onSaved();
+      onClose && onClose();
+    } catch (e) {
+      console.warn("edit session failed", e);
+      window.showToast && window.showToast(e.message || "تعذّر تعديل الجلسة", "error");
+    } finally { setSaving(false); }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={`تعديل جلسة — ${row.patient}`} width={520}
+      footer={<>
+        <button className="btn btn-secondary" onClick={onClose} disabled={saving}>إلغاء</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13} /> {saving ? "جارٍ الحفظ…" : "حفظ"}</button>
+      </>}>
+      <div className="rgrid c-sm" style={{ "--gtc": "repeat(2,1fr)", gap: 14 }}>
+        <Field label="التاريخ"><input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} /></Field>
+        <Field label="رقم الجلسة"><input className="input" type="number" min="0" value={num} onChange={e => setNum(e.target.value)} /></Field>
+        <Field label="الطبيب / الأخصائي" span={2}>
+          <select className="input" value={therId} onChange={e => setTherId(e.target.value)}>
+            <option value="">— بدون تغيير —</option>
+            {therapists.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+      </div>
+
+      <div style={{ marginTop: 16, padding: 14, background: "var(--amber-bg)", border: "1px solid var(--amber)", borderRadius: 12 }}>
+        <div className="label" style={{ marginBottom: 2 }}>دفع الباقة <span className="muted" style={{ fontWeight: 400 }}>· يخص المريض بالكامل، لا هذه الجلسة وحدها</span></div>
+        <div className="rgrid c-sm" style={{ "--gtc": "repeat(2,1fr)", gap: 14, marginTop: 8 }}>
+          <Field label={`المدفوع (من ${finFmtK(row.amount)})`}>
+            <input className="input" type="number" min="0" value={paid} onChange={e => setPaid(e.target.value)} />
+          </Field>
+          <Field label="طريقة الدفع">
+            <select className="input" value={method} onChange={e => setMethod(e.target.value)}>
+              <option value="">— بدون تغيير —</option>
+              {methods.map(m => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </Field>
+        </div>
+      </div>
+    </Modal>
   );
 }
 // Per-provider session counts for a set of sessions → sorted rows.
@@ -3313,8 +3491,6 @@ function DailyFinancialReport() {
   window.useDataVersion && window.useDataVersion();
   const [day, setDay] = React.useState(reportToday());
   const [provider, setProvider] = React.useState("all");
-  const [page, setPage] = React.useState(1);
-  React.useEffect(() => { setPage(1); }, [day, provider]);
 
   const patientById    = React.useMemo(finPatientIndex, [DATA.patients]);
   const subByPatient   = React.useMemo(finSubByPatient, [DATA.subscriptions]);
@@ -3335,18 +3511,6 @@ function DailyFinancialReport() {
   const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
   const byProvider = React.useMemo(() => finSessionsByProvider(daySessions, patientById), [daySessions, patientById]);
 
-  const columns = finSessionColumns();
-
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `تقرير-يومي-${day}.xlsx`, sheetName: "التقرير اليومي",
-      title: "التقرير المالي اليومي",
-      filters: [{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])],
-      columns, rows,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
-  }
-
   return (
     <div>
       <div className="card card-pad" style={{ marginBottom: 18 }}>
@@ -3356,8 +3520,6 @@ function DailyFinancialReport() {
             <input type="date" className="input" value={day} max={reportToday()} onChange={e => setDay(e.target.value || reportToday())} />
           </div>
           <FinProviderSelect value={provider} onChange={setProvider} providers={providers} />
-          <div style={{ flex: 1 }} />
-          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
         </div>
       </div>
 
@@ -3384,9 +3546,12 @@ function DailyFinancialReport() {
 
       <FinSourceBreakdown from={day} to={day} />
 
-      <div style={{ marginBottom: 18 }}>
-        <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty="لا جلسات في هذا اليوم ضمن عوامل التصفية." />
-      </div>
+      <SessionDetailTable
+        rows={rows}
+        fileBase={`تقرير-يومي-${day}`}
+        titleAr={`التقرير اليومي — ${day}`}
+        filterSummary={[{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
+      />
 
       <ExpensesReportCard
         from={day} to={day}
@@ -3414,8 +3579,7 @@ function finYearOptions() {
 // per-provider session-count table with Excel export.
 function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fileBase, titleAr, filterSummary }) {
   const [page, setPage] = React.useState(1);
-  const [sPage, setSPage] = React.useState(1);
-  React.useEffect(() => { setPage(1); setSPage(1); }, [from, to, provider]);
+  React.useEffect(() => { setPage(1); }, [from, to, provider]);
 
   const subByPatient    = React.useMemo(finSubByPatient, [DATA.subscriptions]);
   const methodByPatient = React.useMemo(finMethodByPatient, [DATA.payments]);
@@ -3429,14 +3593,6 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
     () => finSessionRows(from, to, provider, patientById, subByPatient, methodByPatient),
     [from, to, provider, patientById, subByPatient, methodByPatient, DATA.sessions]
   );
-  const sessionColumns = finSessionColumns();
-  function doExportSessions() {
-    const ok = exportReportExcel({
-      filename: `${fileBase}-جلسات.xlsx`, sheetName: "تفاصيل الجلسات",
-      title: `${titleAr} — تفاصيل الجلسات`, filters: filterSummary, columns: sessionColumns, rows: sessionRows,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${sessionRows.length} صفًا إلى Excel`, "success");
-  }
 
   let monthly = null;
   if (perMonth) {
@@ -3486,13 +3642,7 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
         <ReportTable columns={columns} rows={byProvider} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
       </div>
 
-      <div className="card card-pad" style={{ marginTop: 18 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
-          <div className="h2">تفاصيل الجلسات</div>
-          <button className="btn btn-blue" onClick={doExportSessions} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
-        </div>
-        <ReportTable columns={sessionColumns} rows={sessionRows} page={sPage} setPage={setSPage} empty="لا جلسات ضمن الفترة المحددة." />
-      </div>
+      <SessionDetailTable rows={sessionRows} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
 
       <ExpensesReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
     </div>

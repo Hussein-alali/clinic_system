@@ -2128,6 +2128,14 @@ function PatientInvoices({ p }) {
 }
 
 // ── PatientAdd — multi-step wizard ────────────────────────────
+// Next round half-hour from now, as "HH:MM" — a sensible default for the
+// optional same-day appointment booked during registration.
+function defaultApptTime() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 function PatientAdd({ onCancel, onSave }) {
   const [step, setStep] = React.useState(0);
   const steps = ["شخصي", "طبي", "المرفقات", "الدفع", "مراجعة"];
@@ -2140,8 +2148,12 @@ function PatientAdd({ onCancel, onSave }) {
     name: "", phone: "", email: "", age: "", gender: "Female",
     occupation: "", marital: "أعزب", address: "",
     source: "", package_id: "",
+    doctor_id: "", therapist_id: "",
+    // Optional "book an appointment today" during registration.
+    book_today: false, appt_provider: "therapist",
+    appt_time: defaultApptTime(), appt_notes: "",
     pay_amount: "", pay_method: "", pay_full: false,
-    diagnosis: "", complaint: "", chronic: "", surgeries: "",
+    complaint: "", chronic: "", surgeries: "",
     allergies: "", meds: "", smoking: "أبدًا", activity: "متوسط",
   });
   const setField = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -2154,16 +2166,18 @@ function PatientAdd({ onCancel, onSave }) {
       if (!form.name.trim()) return "أدخل الاسم الكامل";
       if (!form.phone.trim()) return "أدخل رقم الهاتف";
     }
-    if (current === 1) {
-      if (!form.diagnosis.trim()) return "أدخل التشخيص";
+    if (current === 0 && form.book_today && !form.appt_time) {
+      return "اختر وقت الموعد أو ألغِ حجز اليوم";
     }
     return null;
   }
 
   async function persist() {
-    const err = validate(0) || validate(1);
+    const err = validate(0);
     if (err) { if (window.showToast) window.showToast(err, "error"); return; }
     try {
+      const doctorRow    = form.doctor_id    ? (DATA.doctors    || []).find(d => d.id === form.doctor_id) : null;
+      const therapistRow = form.therapist_id ? (DATA.therapists || []).find(t => t.id === form.therapist_id) : null;
       const row = {
         patient_id: form.patient_id,
         id: form.patient_id,
@@ -2174,16 +2188,49 @@ function PatientAdd({ onCancel, onSave }) {
         // Female/Male, so map before persisting (otherwise the insert is
         // rejected and the patient — with their source/package — is lost).
         gender: form.gender === "Male" ? "M" : form.gender === "Female" ? "F" : (form.gender || null),
-        diagnosis: form.diagnosis,
         notes: form.complaint || "",
         source: form.source || null,
+        doctor_id: form.doctor_id || null,
+        therapist_id: form.therapist_id || null,
         created_at: form.created_at,
         // UI-only fields ignored by the whitelist but useful for local seed:
-        diag: form.diagnosis,
+        dr: doctorRow ? doctorRow.name : "",
+        th: therapistRow ? therapistRow.name : "",
         status: "متاح",
         remain: 10,
       };
       if (window.KineticData) await window.KineticData.upsert("patients", row);
+
+      // Optional: book an appointment for TODAY as part of registration, so the
+      // patient lands directly on the therapist's "جلسات اليوم" and the
+      // doctor's dashboard. Booked with the assigned therapist and/or doctor.
+      if (form.book_today && window.KineticData) {
+        try {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const dept = doctorRow ? (DATA.departments || []).find(d => d.id === doctorRow.department_id) : null;
+          const withDoctor = form.appt_provider === "doctor";
+          await window.KineticData.upsert("appts", {
+            booking_id: "A-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+            patient_id: form.patient_id,
+            patient: form.name,
+            therapist_id: therapistRow ? (therapistRow.staff_id || therapistRow.id) : (form.therapist_id || null),
+            th: therapistRow ? therapistRow.name : "",
+            doctor_id: doctorRow ? doctorRow.id : null,
+            dr: doctorRow ? doctorRow.name : "",
+            department_id: dept ? dept.id : null,
+            dept: dept ? (dept.name_ar || dept.name) : "",
+            date: todayIso,
+            time: form.appt_time || defaultApptTime(),
+            status: "مؤكد",
+            type: withDoctor
+              ? `استشارة ${dept ? (dept.name_ar || dept.name) : "طبيب"}`
+              : "جلسة علاج طبيعي",
+            notes: form.appt_notes ? form.appt_notes.trim() : "",
+            dur: (window.calendarConfig ? window.calendarConfig().slotMinutes : 30),
+            created_at: new Date().toISOString(),
+          });
+        } catch (e) { console.warn("book today appointment failed", e); }
+      }
 
       // If a package was chosen on the form, open a subscription for it so
       // the patient's package (price / sessions / balance) is on record and
@@ -2240,7 +2287,7 @@ function PatientAdd({ onCancel, onSave }) {
         } catch (e) { console.warn("create subscription/payment failed", e); }
       }
 
-      if (window.showToast) window.showToast("تم إنشاء المريض", "success");
+      if (window.showToast) window.showToast(form.book_today ? "تم إنشاء المريض وحجز موعد اليوم" : "تم إنشاء المريض", "success");
       onSave && onSave(row);
     } catch (e) {
       console.warn("create patient failed", e);
@@ -2320,6 +2367,8 @@ window.PATIENT_SOURCES = PATIENT_SOURCES;
 
 function FormPersonal({ form, setField }) {
   const activePackages = (DATA.packages || []).filter(p => p.active !== false);
+  const doctors    = (DATA.doctors    || []).filter(d => d.active !== false);
+  const therapists = (DATA.therapists || []).filter(t => t.active !== false);
   return (
     <div>
       <div className="h3" style={{marginBottom:14}}>البيانات الشخصية</div>
@@ -2355,18 +2404,62 @@ function FormPersonal({ form, setField }) {
           </select>
         </Field>
       </div>
+
+      {/* Care team + optional same-day appointment */}
+      <div className="h3" style={{marginTop:22,marginBottom:14}}>الفريق المعالج وحجز موعد</div>
+      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
+        <Field label="الطبيب المسؤول" hint="يظهر المريض في داشبورد الطبيب">
+          <select className="input" value={form.doctor_id} onChange={e=>setField("doctor_id", e.target.value)}>
+            <option value="">— بدون طبيب —</option>
+            {doctors.map(d=> <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </Field>
+        <Field label="الأخصائي المعالج" hint="يظهر في «جلسات اليوم» عند الأخصائي">
+          <select className="input" value={form.therapist_id} onChange={e=>setField("therapist_id", e.target.value)}>
+            <option value="">— بدون أخصائي —</option>
+            {therapists.map(t=> <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+      </div>
+
+      <label style={{display:"flex",alignItems:"center",gap:10,marginTop:16,cursor:"pointer",fontSize:13.5}}>
+        <input type="checkbox" checked={!!form.book_today} onChange={e=>setField("book_today", e.target.checked)}/>
+        <span style={{fontWeight:500}}>احجز موعدًا للمريض اليوم ({todayLabelAr ? todayLabelAr() : new Date().toLocaleDateString("ar-EG")})</span>
+      </label>
+
+      {form.book_today && (
+        <div style={{marginTop:14,padding:16,background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:12}}>
+          <div className="label" style={{marginBottom:8}}>الموعد مع</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
+            {[{v:"therapist",l:"الأخصائي المعالج",on:!!form.therapist_id},{v:"doctor",l:"الطبيب",on:!!form.doctor_id}].map(o=>(
+              <button key={o.v} type="button" disabled={!o.on}
+                onClick={()=>setField("appt_provider", o.v)}
+                className={"btn " + (form.appt_provider===o.v ? "btn-primary" : "btn-secondary")}
+                style={{padding:"8px 16px",opacity:o.on?1:0.5}}>
+                {form.appt_provider===o.v && <I.Check size={12}/>} {o.l}
+              </button>
+            ))}
+          </div>
+          <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
+            <Field label="الوقت"><input className="input" type="time" value={form.appt_time} onChange={e=>setField("appt_time", e.target.value)}/></Field>
+            <Field label="ملاحظة (اختياري)"><input className="input" placeholder="ملاحظة على الموعد…" value={form.appt_notes} onChange={e=>setField("appt_notes", e.target.value)}/></Field>
+          </div>
+          {!form.therapist_id && !form.doctor_id && (
+            <div style={{fontSize:11.5,color:"var(--amber)",marginTop:10}}>اختر طبيبًا أو أخصائيًا بالأعلى حتى يظهر الموعد في الداشبورد الصحيح.</div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 function FormMedical({ form, setField }) {
   return (
     <div>
-      <div className="h3" style={{marginBottom:14}}>البيانات MedicalInformation</div>
+      <div className="h3" style={{marginBottom:14}}>البيانات الطبية</div>
       <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
-        <Field label="الشكوى الرئيسية" required span={2}><textarea className="input" style={{height:70,padding:10,resize:"vertical"}} placeholder="e.g. ألم أسفل الظهر يمتد إلى الساق اليسرى, worse in AM" value={form.complaint} onChange={e=>setField("complaint", e.target.value)}/></Field>
-        <Field label="التشخيص" required span={2}><window.DiagnosisAutocomplete placeholder="e.g. L4–L5 disc herniation" value={form.diagnosis} onChange={e=>setField("diagnosis", e.target.value)}/></Field>
-        <Field label="أمراض مزمنة diseases"><input className="input" placeholder="النوع to add tags" value={form.chronic} onChange={e=>setField("chronic", e.target.value)}/></Field>
-        <Field label="عمليات سابقة"><input className="input" placeholder="النوع to add tags" value={form.surgeries} onChange={e=>setField("surgeries", e.target.value)}/></Field>
+        <Field label="الشكوى الرئيسية" span={2}><textarea className="input" style={{height:70,padding:10,resize:"vertical"}} placeholder="مثال: ألم أسفل الظهر يمتد إلى الساق اليسرى، يزداد صباحًا" value={form.complaint} onChange={e=>setField("complaint", e.target.value)}/></Field>
+        <Field label="أمراض مزمنة"><input className="input" placeholder="افصل بفواصل" value={form.chronic} onChange={e=>setField("chronic", e.target.value)}/></Field>
+        <Field label="عمليات سابقة"><input className="input" placeholder="افصل بفواصل" value={form.surgeries} onChange={e=>setField("surgeries", e.target.value)}/></Field>
         <Field label="حساسية"><input className="input" placeholder="مثال: بنسلين" value={form.allergies} onChange={e=>setField("allergies", e.target.value)}/></Field>
         <Field label="الأدوية الحالية"><input className="input" placeholder="افصل بفواصل" value={form.meds} onChange={e=>setField("meds", e.target.value)}/></Field>
         <Field label="التدخين">
@@ -2382,10 +2475,10 @@ function FormMedical({ form, setField }) {
 function FormUploads() {
   const uploadRefs = React.useRef([React.createRef(), React.createRef(), React.createRef(), React.createRef()]);
   const uploadDefs = [
-    { l:"شخصي photo", h:"JPG/PNG · لبطاقة الملف", accept:"image/*"},
+    { l:"صورة شخصية", h:"JPG/PNG · لبطاقة الملف", accept:"image/*"},
     { l:"صورة الهوية", h:"أمامي وخلفي", accept:"image/*"},
     { l:"صور الأشعة", h:"متعدد مسموح", accept:"image/*"},
-    { l:"طبي reports", h:"PDF, JPG, PNG", accept:".pdf,image/*"},
+    { l:"تقارير طبية", h:"PDF, JPG, PNG", accept:".pdf,image/*"},
   ];
   return (
     <div>
@@ -2474,20 +2567,27 @@ function FormPayment({ form, setField }) {
 }
 function FormReview({ form }) {
   const f = form || {};
+  const genderAr = f.gender === "Male" ? "ذكر" : f.gender === "Female" ? "أنثى" : (f.gender || "—");
+  const doctorName    = f.doctor_id    ? ((DATA.doctors    || []).find(d => d.id === f.doctor_id)    || {}).name : "";
+  const therapistName = f.therapist_id ? ((DATA.therapists || []).find(t => t.id === f.therapist_id) || {}).name : "";
+  const pkgName       = f.package_id   ? ((DATA.packages   || []).find(p => p.id === f.package_id)    || {}).name : "";
+  const apptLine = f.book_today
+    ? `اليوم ${f.appt_time || ""} — مع ${f.appt_provider === "doctor" ? (doctorName || "الطبيب") : (therapistName || "الأخصائي")}`
+    : "بدون موعد";
   return (
     <div>
-      <div className="h3" style={{marginBottom:14}}>مراجعة & create</div>
+      <div className="h3" style={{marginBottom:14}}>مراجعة وإنشاء</div>
       <div style={{padding:18,background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:12,marginBottom:14}}>
         <div style={{display:"flex",alignItems:"center",gap:10,color:"var(--blue-900)",fontSize:13}}>
-          <I.Check size={15}/> Looks good. المريض will be created مع file # <span className="mono">{f.patient_id || "—"}</span> وتعيينه إلى <strong>{activeBranchName()}</strong>.
+          <I.Check size={15}/> كل البيانات جاهزة. سيُنشأ المريض برقم ملف <span className="mono">{f.patient_id || "—"}</span> ويُسجَّل في <strong>{activeBranchName()}</strong>.
         </div>
       </div>
       <div className="grid-2" style={{gap:18}}>
         {[
-          {h:"شخصي", rows:[["الاسم الكامل", f.name || "—"],["رقم الملف", f.patient_id || "—"],["الهاتف", f.phone || "—"],["Age", `${f.age || "—"}, ${f.gender || "—"}`]]},
-          {h:"طبي", rows:[["التشخيص", f.diagnosis || "—"],["أمراض مزمنة", f.chronic || "—"],["العمليات", f.surgeries || "—"]]},
-          {h:"المرفقات", rows:[["الملفات","تُرفع من ملف المريض بعد الإنشاء"]]},
-          {h:"التعيينات", rows:[["طبيب", f.doctor || "—"],["الأخصائي", f.therapist || "—"],["الباقة", f.pkg || "—"]]},
+          {h:"شخصي", rows:[["الاسم الكامل", f.name || "—"],["رقم الملف", f.patient_id || "—"],["الهاتف", f.phone || "—"],["العمر / الجنس", `${f.age || "—"} · ${genderAr}`]]},
+          {h:"طبي", rows:[["الشكوى الرئيسية", f.complaint || "—"],["أمراض مزمنة", f.chronic || "—"],["العمليات", f.surgeries || "—"]]},
+          {h:"الموعد", rows:[["حجز اليوم", apptLine]]},
+          {h:"التعيينات", rows:[["طبيب", doctorName || "—"],["الأخصائي", therapistName || "—"],["الباقة", pkgName || "—"]]},
         ].map((s,i)=>(
           <div key={i} className="card card-pad" style={{padding:14,boxShadow:"none"}}>
             <div className="h3" style={{marginBottom:8}}>{s.h}</div>

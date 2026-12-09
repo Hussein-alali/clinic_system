@@ -164,11 +164,12 @@ window.PAYMENT_METHODS = PAYMENT_METHODS;
 // by doctors and receptionists from their dashboard. Simple by design:
 // amount + the item bought + method. Feeds "إجمالي المصروفات" in reports.
 // ════════════════════════════════════════════════════════════════
-function ExpenseModal({ onClose, onSaved }){
-  const [amount, setAmount] = React.useState("");
-  const [item, setItem]     = React.useState("");
-  const [method, setMethod] = React.useState(PAYMENT_METHODS[0]);
-  const [date, setDate]     = React.useState(new Date().toISOString().slice(0,10));
+function ExpenseModal({ onClose, onSaved, expense }){
+  const editing = !!(expense && (expense.expense_id || expense.id));
+  const [amount, setAmount] = React.useState(editing ? String(expense.amount ?? "") : "");
+  const [item, setItem]     = React.useState(editing ? (expense.item || "") : "");
+  const [method, setMethod] = React.useState(editing ? (expense.method || PAYMENT_METHODS[0]) : PAYMENT_METHODS[0]);
+  const [date, setDate]     = React.useState(editing ? String(expense.date || "").slice(0,10) : new Date().toISOString().slice(0,10));
   const [saving, setSaving] = React.useState(false);
 
   async function save(){
@@ -178,31 +179,41 @@ function ExpenseModal({ onClose, onSaved }){
     const me = window.ME || {};
     setSaving(true);
     try {
-      await window.KineticData.upsert("expenses", {
-        expense_id: "EXP-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,5),
-        amount: amt,
-        item: item.trim(),
-        method,
-        date,
-        created_by: me.auth_uid || me.id || null,
-        created_by_name: me.name || me.email || "—",
-        status: "active",
-        created_at: new Date().toISOString(),
-      });
-      window.showToast && window.showToast("تم تسجيل المصروف", "success");
+      if (editing) {
+        // Preserve identity + creator; update only the editable fields.
+        await window.KineticData.upsert("expenses", {
+          expense_id: expense.expense_id || expense.id,
+          amount: amt, item: item.trim(), method, date,
+          status: expense.status || "active",
+        });
+        window.showToast && window.showToast("تم تعديل المصروف", "success");
+      } else {
+        await window.KineticData.upsert("expenses", {
+          expense_id: "EXP-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,5),
+          amount: amt,
+          item: item.trim(),
+          method,
+          date,
+          created_by: me.auth_uid || me.id || null,
+          created_by_name: me.name || me.email || "—",
+          status: "active",
+          created_at: new Date().toISOString(),
+        });
+        window.showToast && window.showToast("تم تسجيل المصروف", "success");
+      }
       onSaved && onSaved();
       onClose && onClose();
     } catch (e) {
       console.warn("save expense failed", e);
-      window.showToast && window.showToast("تعذّر تسجيل المصروف", "error");
+      window.showToast && window.showToast("تعذّر حفظ المصروف", "error");
     } finally { setSaving(false); }
   }
 
   return (
-    <Modal open onClose={onClose} title="تسجيل مصروف" width={460}
+    <Modal open onClose={onClose} title={editing ? "تعديل مصروف" : "تسجيل مصروف"} width={460}
       footer={<>
         <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
-        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> حفظ المصروف</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ المصروف"}</button>
       </>}>
       <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
         <Field label="المبلغ (ج.م)" required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></Field>
