@@ -122,6 +122,7 @@ function Dashboard({ go }) {
   }, []);
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
   const [subOpen, setSubOpen] = React.useState(false);
+  const [expenseOpen, setExpenseOpen] = React.useState(false);
 
   const patients = DATA.patients, appts = DATA.appts, payments = DATA.payments;
   const today = new Date().toISOString().slice(0,10);
@@ -273,6 +274,7 @@ function Dashboard({ go }) {
             ))}
           </div>
           <button className="btn btn-secondary" onClick={handleExportCsv}><I.Download size={14}/> تصدير</button>
+          <button className="btn btn-secondary" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل مصروف</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> موعد جديد</button>
@@ -451,6 +453,7 @@ function Dashboard({ go }) {
         />
       )}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
+      {expenseOpen && window.ExpenseModal && <window.ExpenseModal onClose={()=>setExpenseOpen(false)}/>}
     </Page>
   );
 }
