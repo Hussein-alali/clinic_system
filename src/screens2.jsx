@@ -1145,9 +1145,12 @@ function SessionTimeline({ mini, p }) {
   // sessions live in the "الجلسات الجارية" tab — history shows completed.
   const pid = p ? (p.patient_id || p.id) : null;
   const completed = (DATA.sessions || []).filter(s => (s.status || "completed") !== "in_progress");
+  // Inside a patient profile the patient is already visible to this role; in the
+  // global session log, scope by gender so a therapist only sees session records
+  // for same-gender patients (not colleagues' sessions for the other gender).
   const rows = p
     ? completed.filter(s => s.patient_id === pid || s.patient === p.name)
-    : completed;
+    : (window.scopeSessions ? window.scopeSessions(completed) : completed);
   if (rows.length === 0) {
     return <EmptyState icon={<I.Activity size={22}/>} title="لا جلسات مسجلة بعد" body="ستظهر الجلسات هنا بعد تسجيلها من شاشة الجلسات."/>;
   }
