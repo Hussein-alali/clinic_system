@@ -322,14 +322,14 @@ function ReceptionDashboard({ go, user }){
             <div className="h2" style={{marginBottom:4}}>صندوق اليوم</div>
             <div className="muted" style={{fontSize:12.5,marginBottom:14}}>ملخص التحصيل النقدي والبطاقات</div>
             <div style={{display:"flex",alignItems:"baseline",gap:8}}>
-              <span className="mono" style={{fontSize:30,fontWeight:600}}>EGP {collected.toLocaleString()}</span>
+              <span className="mono" style={{fontSize:30,fontWeight:600}}>EGP {collected.toLocaleString("en-US")}</span>
             </div>
             <div style={{height:8,background:"var(--ink-100)",borderRadius:999,overflow:"hidden",margin:"12px 0"}}>
               <div style={{height:"100%",width:`${collected/(collected+outstanding)*100}%`,background:"var(--green)",borderRadius:999}}/>
             </div>
             <div style={{display:"flex",justifyContent:"space-between",fontSize:12.5}}>
               <span className="muted">محصّل {Math.round(collected/(collected+outstanding)*100)}%</span>
-              <span style={{color:"var(--red)"}}>متبقٍ EGP {outstanding.toLocaleString()}</span>
+              <span style={{color:"var(--red)"}}>متبقٍ EGP {outstanding.toLocaleString("en-US")}</span>
             </div>
           </div>
           <div className="card card-pad">
@@ -342,7 +342,7 @@ function ReceptionDashboard({ go, user }){
                 <div key={p.id} style={{display:"flex",alignItems:"center",gap:10}}>
                   <div className="av sm" style={{background:"var(--ink-100)",color:"var(--ink-700)"}}>{initialsOf(p.patient)}</div>
                   <div style={{flex:1,minWidth:0}}><div style={{fontSize:12.5,fontWeight:500}}>{p.patient}</div><div className="mono" style={{fontSize:11,color:"var(--ink-500)"}}>{p.id}</div></div>
-                  <div style={{textAlign:"left"}}><div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {(p.amount-p.paid).toLocaleString()}</div><PayBadge s={p.status}/></div>
+                  <div style={{textAlign:"left"}}><div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {(p.amount-p.paid).toLocaleString("en-US")}</div><PayBadge s={p.status}/></div>
                 </div>
               ))}
             </div>

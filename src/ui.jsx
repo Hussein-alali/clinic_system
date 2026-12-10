@@ -43,7 +43,8 @@ function BranchSwitcher({ role }) {
 
   const active = branches.find(b => b.id === activeId) || branches[0] || { name:"—", therapists:0, rooms:0 };
   const isAdmin = role === "مدير";
-  const toArDigits = (n) => String(n).replace(/\d/g, d => "٠١٢٣٤٥٦٧٨٩"[+d]);
+  // Numbers are shown in Latin digits everywhere for a consistent look.
+  const fmtNum = (n) => String(n);
 
   return (
     <div ref={ref} style={{position:"relative",margin:"4px 14px 10px"}}>
@@ -59,7 +60,7 @@ function BranchSwitcher({ role }) {
         </div>
         <div style={{flex:1,minWidth:0}}>
           <div style={{fontSize:12.5,fontWeight:600,color:"var(--ink-900)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{active.name}</div>
-          <div style={{fontSize:10.5,color:"var(--ink-500)"}}>{toArDigits(active.therapists||0)} أخصائيين · {toArDigits(active.rooms||0)} غرف</div>
+          <div style={{fontSize:10.5,color:"var(--ink-500)"}}>{fmtNum(active.therapists||0)} أخصائيين · {fmtNum(active.rooms||0)} غرف</div>
         </div>
         <I.ChevronDown size={13} style={{color:"var(--ink-400)",transform:open?"rotate(180deg)":"none",transition:"transform .15s"}}/>
       </button>
@@ -84,7 +85,7 @@ function BranchSwitcher({ role }) {
               <I.MapPin size={12} style={{color:"var(--blue-700)"}}/>
               <div style={{flex:1,minWidth:0}}>
                 <div style={{fontSize:12.5,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{b.name}</div>
-                <div style={{fontSize:10.5,color:"var(--ink-500)"}}>{toArDigits(b.therapists||0)} · {toArDigits(b.rooms||0)} غرف</div>
+                <div style={{fontSize:10.5,color:"var(--ink-500)"}}>{fmtNum(b.therapists||0)} · {fmtNum(b.rooms||0)} غرف</div>
               </div>
               {b.id === activeId && <I.Check size={12} style={{color:"var(--blue-700)"}}/>}
               {isAdmin && (

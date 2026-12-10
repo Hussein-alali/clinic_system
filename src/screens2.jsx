@@ -27,7 +27,7 @@ function exportReportExcel({ filename, sheetName = "التقرير", title, filt
     return false;
   }
   const clinic = (window.CLINIC && window.CLINIC.name) || "العيادة";
-  const genDate = new Date().toLocaleString("ar-EG");
+  const genDate = new Date().toLocaleString("ar-EG-u-nu-latn");
   const nCols = Math.max(columns.length, 1);
 
   const aoa = [];
@@ -141,7 +141,7 @@ function Treatments({ go }) {
           patient: (pr && pr.name) || r.patient_id,
           diag: (d.diagnosis && String(d.diagnosis).trim()) || "—",
           therapist: thName(r.therapist_id) || r.created_by_name || "—",
-          updated: r.created_at ? new Date(r.created_at).toLocaleDateString("ar-EG") : "—",
+          updated: r.created_at ? new Date(r.created_at).toLocaleDateString("ar-EG-u-nu-latn") : "—",
           raw: r,
         });
       }
@@ -154,7 +154,7 @@ function Treatments({ go }) {
   const stats = React.useMemo(() => ({
     patients: rows.length,
     total: diags.length,
-    last: diags[0] && diags[0].created_at ? new Date(diags[0].created_at).toLocaleDateString("ar-EG") : "—",
+    last: diags[0] && diags[0].created_at ? new Date(diags[0].created_at).toLocaleDateString("ar-EG-u-nu-latn") : "—",
   }), [rows, diags]);
 
   // Only admins and doctors may delete a diagnosis.
@@ -1497,14 +1497,14 @@ function Payments({ go }) {
                         </div>
                       </td>
                       <td>{p.date}</td>
-                      <td className="mono" style={{fontWeight:600}}>EGP {p.amount.toLocaleString()}</td>
+                      <td className="mono" style={{fontWeight:600}}>EGP {p.amount.toLocaleString("en-US")}</td>
                       <td>
                         <div>
-                          <div className="mono" style={{fontSize:13}}>EGP {p.paid.toLocaleString()}</div>
+                          <div className="mono" style={{fontSize:13}}>EGP {p.paid.toLocaleString("en-US")}</div>
                           <div style={{height:3,background:"var(--ink-100)",borderRadius:999,overflow:"hidden",marginTop:3}}>
                             <div style={{height:"100%",width:`${pct*100}%`,background:pct===1?"var(--green)":"var(--amber)"}}/>
                           </div>
-                          {remaining>0 && <div className="muted mono" style={{fontSize:10.5,marginTop:2}}>EGP {remaining.toLocaleString()} due</div>}
+                          {remaining>0 && <div className="muted mono" style={{fontSize:10.5,marginTop:2}}>EGP {remaining.toLocaleString("en-US")} due</div>}
                         </div>
                       </td>
                       <td>
@@ -1585,7 +1585,7 @@ function PaymentMethodsView() {
     label,
     v: totalPaid ? Math.round(rev/totalPaid*100) : 0,
     color: colors[i % colors.length],
-    revenue: rev.toLocaleString(),
+    revenue: rev.toLocaleString("en-US"),
   }));
   if (data.length === 0) {
     return <EmptyState icon={<I.CreditCard size={22}/>} title="لا مدفوعات بعد" body="سيظهر توزيع طرق الدفع هنا بعد تسجيل الفواتير."/>;
@@ -1684,18 +1684,18 @@ function InvoiceModal({ invoice, onClose }) {
           <table className="tbl" style={{fontSize:12.5,minWidth:420}}>
             <thead><tr><th>البند</th><th style={{textAlign:"right"}}>الكمية</th><th style={{textAlign:"right"}}>السعر</th><th style={{textAlign:"right"}}>الإجمالي</th></tr></thead>
             <tbody>
-              <tr><td>{invoice.desc || "خدمات علاجية"}</td><td style={{textAlign:"right"}}>1</td><td style={{textAlign:"right"}} className="mono">{(invoice.amount||0).toLocaleString()}</td><td style={{textAlign:"right"}} className="mono">{(invoice.amount||0).toLocaleString()}</td></tr>
+              <tr><td>{invoice.desc || "خدمات علاجية"}</td><td style={{textAlign:"right"}}>1</td><td style={{textAlign:"right"}} className="mono">{(invoice.amount||0).toLocaleString("en-US")}</td><td style={{textAlign:"right"}} className="mono">{(invoice.amount||0).toLocaleString("en-US")}</td></tr>
             </tbody>
           </table>
         </div>
 
         <div style={{display:"flex",justifyContent:"flex-end"}}>
           <div style={{minWidth:240}}>
-            <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5}}><span className="muted">المجموع الفرعي</span><span className="mono">EGP {(invoice.amount||0).toLocaleString()}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5}}><span className="muted">المجموع الفرعي</span><span className="mono">EGP {(invoice.amount||0).toLocaleString("en-US")}</span></div>
             <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5}}><span className="muted">ض.ق.م (14%)</span><span className="mono">EGP 0.00</span></div>
-            <div style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderTop:"1px solid var(--ink-200)",marginTop:6}}><span style={{fontWeight:600}}>الإجمالي</span><span className="mono" style={{fontWeight:600,fontSize:16}}>EGP {invoice.amount.toLocaleString()}</span></div>
-            <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5}}><span className="muted">مدفوعة عبر {invoice.method}</span><span className="mono">EGP {invoice.paid.toLocaleString()}</span></div>
-            <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5,color: invoice.amount-invoice.paid>0?"var(--amber)":"var(--green)"}}><span>الرصيد المستحق</span><span className="mono" style={{fontWeight:600}}>EGP {(invoice.amount-invoice.paid).toLocaleString()}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between",padding:"10px 0",borderTop:"1px solid var(--ink-200)",marginTop:6}}><span style={{fontWeight:600}}>الإجمالي</span><span className="mono" style={{fontWeight:600,fontSize:16}}>EGP {invoice.amount.toLocaleString("en-US")}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5}}><span className="muted">مدفوعة عبر {invoice.method}</span><span className="mono">EGP {invoice.paid.toLocaleString("en-US")}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12.5,color: invoice.amount-invoice.paid>0?"var(--amber)":"var(--green)"}}><span>الرصيد المستحق</span><span className="mono" style={{fontWeight:600}}>EGP {(invoice.amount-invoice.paid).toLocaleString("en-US")}</span></div>
           </div>
         </div>
       </div>
@@ -1776,7 +1776,7 @@ function NewInvoiceModal({ onClose }) {
             <input className="input" value={it.name} onChange={e=>setItems(items.map((x,j)=>j===i?{...x,name:e.target.value}:x))}/>
             <input className="input" type="number" value={it.qty} onChange={e=>setItems(items.map((x,j)=>j===i?{...x,qty:+e.target.value}:x))}/>
             <input className="input mono" type="number" value={it.price} onChange={e=>setItems(items.map((x,j)=>j===i?{...x,price:+e.target.value}:x))}/>
-            <span className="mono" style={{textAlign:"right",fontWeight:600}}>EGP {(it.qty*it.price).toLocaleString()}</span>
+            <span className="mono" style={{textAlign:"right",fontWeight:600}}>EGP {(it.qty*it.price).toLocaleString("en-US")}</span>
             <button className="btn btn-ghost btn-icon" onClick={()=>setItems(items.filter((_,j)=>j!==i))}><I.X size={13}/></button>
           </div>
         ))}
@@ -1785,10 +1785,10 @@ function NewInvoiceModal({ onClose }) {
 
       <div style={{display:"flex",justifyContent:"flex-end",marginTop:18}}>
         <div style={{minWidth:240,padding:14,background:"var(--ink-50)",borderRadius:10}}>
-          <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}><span className="muted">المجموع الفرعي</span><span className="mono">EGP {subtotal.toLocaleString()}</span></div>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}><span className="muted">المجموع الفرعي</span><span className="mono">EGP {subtotal.toLocaleString("en-US")}</span></div>
           <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}><span className="muted">ض.ق.م (14%)</span><span className="mono">EGP 0</span></div>
           <hr className="sep" style={{margin:"8px 0"}}/>
-          <div style={{display:"flex",justifyContent:"space-between"}}><span style={{fontWeight:600}}>الإجمالي</span><span className="mono" style={{fontWeight:600,fontSize:18}}>EGP {subtotal.toLocaleString()}</span></div>
+          <div style={{display:"flex",justifyContent:"space-between"}}><span style={{fontWeight:600}}>الإجمالي</span><span className="mono" style={{fontWeight:600,fontSize:18}}>EGP {subtotal.toLocaleString("en-US")}</span></div>
         </div>
       </div>
     </Modal>
@@ -1860,7 +1860,7 @@ function Packages({ go }) {
             </div>
             <div style={{padding:18}}>
               <div style={{display:"flex",alignItems:"baseline",gap:6,marginBottom:12}}>
-                <span className="mono" style={{fontSize:30,fontWeight:600,letterSpacing:"-.01em"}}>EGP {p.price.toLocaleString()}</span>
+                <span className="mono" style={{fontSize:30,fontWeight:600,letterSpacing:"-.01em"}}>EGP {p.price.toLocaleString("en-US")}</span>
                 <span className="muted" style={{fontSize:12}}>/ للباقة</span>
               </div>
               <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:14}}>
@@ -2123,7 +2123,7 @@ function QuickPaymentModal({ onClose, onDone }) {
             {selected.map(a => (
               <div key={qpSelKey(a.type, a.id)} style={{display:"flex",justifyContent:"space-between",fontSize:12.5,padding:"4px 0"}}>
                 <span>{a.label}</span>
-                <span className="mono">EGP {Number(a.amount).toLocaleString()}</span>
+                <span className="mono">EGP {Number(a.amount).toLocaleString("en-US")}</span>
               </div>
             ))}
           </div>
@@ -2133,7 +2133,7 @@ function QuickPaymentModal({ onClose, onDone }) {
           )}
           <div style={{display:"flex",justifyContent:"space-between",padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:10}}>
             <span style={{fontWeight:600}}>الإجمالي</span>
-            <span className="mono" style={{fontWeight:700,fontSize:16,color:"var(--blue-900)"}}>EGP {total.toLocaleString()}</span>
+            <span className="mono" style={{fontWeight:700,fontSize:16,color:"var(--blue-900)"}}>EGP {total.toLocaleString("en-US")}</span>
           </div>
           {error && <div style={{fontSize:12,color:"var(--red)"}}>{error}</div>}
         </div>
@@ -2150,7 +2150,7 @@ function QuickPaymentModal({ onClose, onDone }) {
           <button className="btn btn-secondary" onClick={clearPatient}>مريض آخر</button>
         )}
         <button className="btn btn-blue" disabled={!readyToConfirm} onClick={() => setConfirming(true)}>
-          <I.ArrowLeft size={13}/> مراجعة الدفع (EGP {total.toLocaleString()})
+          <I.ArrowLeft size={13}/> مراجعة الدفع (EGP {total.toLocaleString("en-US")})
         </button>
       </>}>
       {!patient && (
@@ -2190,7 +2190,7 @@ function QuickPaymentModal({ onClose, onDone }) {
                 items={fin.invoices.map(v => ({
                   key: v.invoice_id || v.id,
                   primary: `فاتورة ${v.invoice_id || v.id}`,
-                  secondary: `إجمالي EGP ${Number(v.amount||0).toLocaleString()} · مدفوع EGP ${Number(v.paid||0).toLocaleString()}`,
+                  secondary: `إجمالي EGP ${Number(v.amount||0).toLocaleString("en-US")} · مدفوع EGP ${Number(v.paid||0).toLocaleString("en-US")}`,
                   remaining: v.remaining, badge: "b-blue",
                 }))}
                 type="invoice" picks={picks} toggle={toggle} setAmount={setAmount}
@@ -2225,7 +2225,7 @@ function QuickPaymentModal({ onClose, onDone }) {
               }}>
                 <div>
                   <div className="muted" style={{fontSize:11.5,letterSpacing:".05em",textTransform:"uppercase"}}>الإجمالي المستحق</div>
-                  <div className="mono" style={{fontSize:22,fontWeight:700,color:"var(--blue-900)"}}>EGP {total.toLocaleString()}</div>
+                  <div className="mono" style={{fontSize:22,fontWeight:700,color:"var(--blue-900)"}}>EGP {total.toLocaleString("en-US")}</div>
                 </div>
                 <div style={{textAlign:"right",fontSize:12,color:"var(--ink-500)"}}>
                   {selected.length} عنصر محدد
@@ -2346,12 +2346,12 @@ function QpItemsSection({ title, icon, items, type, picks, toggle, setAmount }) 
                     value={picks[key].amount === "" ? "" : picks[key].amount}
                     onChange={e => setAmount(key, e.target.value)}/>
                   <span className={"badge " + (it.badge || "b-grey")}>
-                    من {Number(it.remaining||0).toLocaleString()}
+                    من {Number(it.remaining||0).toLocaleString("en-US")}
                   </span>
                 </div>
               ) : (
                 <div className="mono" style={{fontSize:13,fontWeight:600,minWidth:110,textAlign:"end"}}>
-                  EGP {Number(it.remaining||0).toLocaleString()}
+                  EGP {Number(it.remaining||0).toLocaleString("en-US")}
                 </div>
               )}
             </div>
@@ -2423,14 +2423,14 @@ function QpSummaryRow({ label, value, sub }) {
 function QuickPaymentReceipt({ r, onClose }) {
   const clinic = window.CLINIC || {};
   const clinicName = clinic.name || "العيادة";
-  const dateStr = new Date(r.date).toLocaleString("ar-EG");
+  const dateStr = new Date(r.date).toLocaleString("ar-EG-u-nu-latn");
 
   function printReceipt() {
     const esc = window.escHtml || (x => String(x||""));
     const rows = r.allocations.map(a => `
       <tr>
         <td>${esc(a.label || a.type + " " + a.id)}</td>
-        <td style="text-align:end" class="mono">EGP ${Number(a.amount||0).toLocaleString()}</td>
+        <td style="text-align:end" class="mono">EGP ${Number(a.amount||0).toLocaleString("en-US")}</td>
       </tr>`).join("");
     const body = `
       <div style="border:1px solid #EEF2F6;border-radius:10px;padding:18px 20px;margin-bottom:14px">
@@ -2461,7 +2461,7 @@ function QuickPaymentReceipt({ r, onClose }) {
         <thead><tr><th>البند</th><th style="text-align:end">المبلغ</th></tr></thead>
         <tbody>${rows}
           <tr><th style="border-top:2px solid #0F1E2B">الإجمالي المدفوع</th>
-              <td style="border-top:2px solid #0F1E2B;text-align:end;font-weight:600" class="mono">EGP ${Number(r.amount||0).toLocaleString()}</td></tr>
+              <td style="border-top:2px solid #0F1E2B;text-align:end;font-weight:600" class="mono">EGP ${Number(r.amount||0).toLocaleString("en-US")}</td></tr>
         </tbody>
       </table>
       ${r.notes ? `<div style="margin-top:16px;font-size:12.5px;color:#647686"><strong>ملاحظات:</strong> ${esc(r.notes)}</div>` : ""}
@@ -2511,13 +2511,13 @@ function QuickPaymentReceipt({ r, onClose }) {
           {r.allocations.map((a, i) => (
             <div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:12.5,padding:"4px 0"}}>
               <span>{a.label || `${a.type} ${a.id}`}</span>
-              <span className="mono">EGP {Number(a.amount||0).toLocaleString()}</span>
+              <span className="mono">EGP {Number(a.amount||0).toLocaleString("en-US")}</span>
             </div>
           ))}
         </div>
         <div style={{display:"flex",justifyContent:"space-between",padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:10}}>
           <span style={{fontWeight:600}}>المبلغ المدفوع</span>
-          <span className="mono" style={{fontWeight:700,fontSize:16,color:"var(--blue-900)"}}>EGP {Number(r.amount||0).toLocaleString()}</span>
+          <span className="mono" style={{fontWeight:700,fontSize:16,color:"var(--blue-900)"}}>EGP {Number(r.amount||0).toLocaleString("en-US")}</span>
         </div>
       </div>
     </Modal>
@@ -2567,7 +2567,7 @@ function Campaigns({ go }) {
         const pct = (a,b)=> b ? `${Math.round(a/b*1000)/10}%` : "—";
         return (
       <div className="grid-4" style={{marginBottom:18}}>
-        <StatCard label="رسائل مُرسلة"   value={sent.toLocaleString()} accent="#25D366" icon={<I.WhatsApp size={15}/>}/>
+        <StatCard label="رسائل مُرسلة"   value={sent.toLocaleString("en-US")} accent="#25D366" icon={<I.WhatsApp size={15}/>}/>
         <StatCard label="معدل القراءة"             value={pct(read, sent)} accent="#7BBDE8" icon={<I.Eye size={15}/>}/>
         <StatCard label="معدل الرد"         value={pct(replied, sent)} accent="#7E6BD3" icon={<I.Send size={15}/>}/>
         <StatCard label="الحملات النشطة"       value={String(DATA.campaigns.filter(c=>c.status==="جارٍ"||c.status==="مجدول").length)} accent="#D8665A" icon={<I.Megaphone size={15}/>}/>
@@ -2609,11 +2609,11 @@ function Campaigns({ go }) {
                     </div>
                   </div>
                 </td>
-                <td className="mono">{c.audience.toLocaleString()}</td>
-                <td className="mono">{c.sent.toLocaleString()}</td>
+                <td className="mono">{c.audience.toLocaleString("en-US")}</td>
+                <td className="mono">{c.sent.toLocaleString("en-US")}</td>
                 <td>
                   <div>
-                    <span className="mono">{c.read.toLocaleString()}</span>
+                    <span className="mono">{c.read.toLocaleString("en-US")}</span>
                     {c.sent>0 && <div style={{height:3,background:"var(--ink-100)",borderRadius:999,overflow:"hidden",marginTop:3,width:80}}>
                       <div style={{height:"100%",width:`${c.read/c.sent*100}%`,background:"var(--blue-500)"}}/>
                     </div>}
@@ -2967,7 +2967,7 @@ function CampaignAnalytics({ c, onBack }) {
       </div>
 
       <div className="grid-4" style={{marginBottom:18}}>
-        <StatCard label="مُرسلة"        value={c.sent.toLocaleString()}    accent="#7BBDE8" icon={<I.Send size={15}/>}/>
+        <StatCard label="مُرسلة"        value={c.sent.toLocaleString("en-US")}    accent="#7BBDE8" icon={<I.Send size={15}/>}/>
         <StatCard label="مقروءة"        value={`${(c.read/c.sent*100).toFixed(0)}%`} accent="#3A7FB5" icon={<I.Eye size={15}/>}/>
         <StatCard label="ردّ"     value={`${(c.replied/c.sent*100).toFixed(1)}%`} accent="#7E6BD3" icon={<I.WhatsApp size={15}/>}/>
         <StatCard label="تحويلات" value="42" delta="+12" deltaKind="up" accent="#3FA984" icon={<I.Check size={15}/>}/>
@@ -2987,7 +2987,7 @@ function CampaignAnalytics({ c, onBack }) {
                 <div key={f.label}>
                   <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
                     <span style={{fontSize:12.5,fontWeight:500}}>{f.label}</span>
-                    <span className="mono" style={{fontSize:12.5}}>{f.v.toLocaleString()} <span className="muted">({Math.round(w)}%)</span></span>
+                    <span className="mono" style={{fontSize:12.5}}>{f.v.toLocaleString("en-US")} <span className="muted">({Math.round(w)}%)</span></span>
                   </div>
                   <div style={{height:24,background:"var(--ink-100)",borderRadius:6,overflow:"hidden"}}>
                     <div style={{height:"100%",width:`${w}%`,background:f.color,transition:"width .3s"}}/>
@@ -3409,7 +3409,7 @@ function FinSourceBreakdown({ from, to }) {
     <div className="card card-pad" style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
         <div className="h2">مصادر المرضى الجدد (عرفونا من)</div>
-        <span className="muted" style={{ fontSize: 12.5 }}>{total.toLocaleString()} مريض جديد في الفترة</span>
+        <span className="muted" style={{ fontSize: 12.5 }}>{total.toLocaleString("en-US")} مريض جديد في الفترة</span>
       </div>
       {total === 0 ? (
         <div className="muted" style={{ fontSize: 13, padding: "16px 0", textAlign: "center" }}>لا مرضى جدد مسجّلين في هذه الفترة.</div>
@@ -3459,7 +3459,7 @@ function ReportTable({ columns, rows, page, setPage, empty }) {
               <tr key={r.id || i}>
                 {columns.map(c => (
                   <td key={c.key} className={(c.type === "number" || c.type === "currency") ? "mono tnum" : undefined}>
-                    {c.render ? c.render(r) : (c.type === "currency" ? `EGP ${(Number(r[c.key]) || 0).toLocaleString()}` : (r[c.key] == null || r[c.key] === "" ? "—" : r[c.key]))}
+                    {c.render ? c.render(r) : (c.type === "currency" ? `EGP ${(Number(r[c.key]) || 0).toLocaleString("en-US")}` : (r[c.key] == null || r[c.key] === "" ? "—" : r[c.key]))}
                   </td>
                 ))}
               </tr>
@@ -3469,7 +3469,7 @@ function ReportTable({ columns, rows, page, setPage, empty }) {
       </div>
       {total > 0 && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, gap: 8, flexWrap: "wrap" }}>
-          <div className="muted" style={{ fontSize: 12 }}>صفحة <span className="mono">{safe}</span> من <span className="mono">{pages}</span> · <span className="mono">{total.toLocaleString()}</span> نتيجة</div>
+          <div className="muted" style={{ fontSize: 12 }}>صفحة <span className="mono">{safe}</span> من <span className="mono">{pages}</span> · <span className="mono">{total.toLocaleString("en-US")}</span> نتيجة</div>
           <div style={{ display: "flex", gap: 4 }}>
             <button className="btn btn-secondary" style={{ fontSize: 12, padding: "4px 10px" }} disabled={safe <= 1} onClick={() => setPage(safe - 1)}>السابق</button>
             <button className="btn btn-secondary" style={{ fontSize: 12, padding: "4px 10px" }} disabled={safe >= pages} onClick={() => setPage(safe + 1)}>التالي</button>
@@ -3577,7 +3577,7 @@ function DailyFinancialReport() {
       </div>
 
       <div className="grid-4" style={{ marginBottom: 18 }}>
-        <StatCard label="جلسات اليوم" value={daySessions.length.toLocaleString()} accent="#3A7FB5" icon={<I.Activity size={15} />} />
+        <StatCard label="جلسات اليوم" value={daySessions.length.toLocaleString("en-US")} accent="#3A7FB5" icon={<I.Activity size={15} />} />
         <StatCard label="إجمالي الواردات" value={finFmtK(income)} accent="#3FA984" icon={<I.Dollar size={15} />} />
         <StatCard label="إجمالي المصروفات" value={finFmtK(expenses)} accent="#D49044" icon={<I.CreditCard size={15} />} />
         <StatCard label="صافي اليوم" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
@@ -3675,7 +3675,7 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
         <StatCard label="إجمالي الواردات" value={finFmtK(income)} accent="#3FA984" icon={<I.Dollar size={15} />} />
         <StatCard label="إجمالي المصروفات" value={finFmtK(expenses)} accent="#D49044" icon={<I.CreditCard size={15} />} />
         <StatCard label="صافي الفترة" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
-        <StatCard label="إجمالي الجلسات" value={sessions.length.toLocaleString()} accent="#3A7FB5" icon={<I.Activity size={15} />} />
+        <StatCard label="إجمالي الجلسات" value={sessions.length.toLocaleString("en-US")} accent="#3A7FB5" icon={<I.Activity size={15} />} />
       </div>
 
       {perMonth && monthly && (
@@ -5491,7 +5491,7 @@ function App() {
   // logged sessions (no canned entries).
   const notifs = [
     ...DATA.appts.filter(a=>a.status!=="متاح").slice(-2).map(a=>({ title:`موعد — ${a.patient}${a.time?` ${a.time}`:""}`, time:a.date||"", dot:"var(--blue-500)" })),
-    ...DATA.payments.slice(-2).map(p=>({ title:`فاتورة ${p.id} — EGP ${(p.paid||0).toLocaleString()}`, time:p.date||"", dot:"var(--green)" })),
+    ...DATA.payments.slice(-2).map(p=>({ title:`فاتورة ${p.id} — EGP ${(p.paid||0).toLocaleString("en-US")}`, time:p.date||"", dot:"var(--green)" })),
     ...DATA.sessions.slice(0,1).map(s=>({ title:`جلسة مسجلة — ${s.patient||""} #${s.session||""}`, time:s.date||"", dot:"var(--amber)" })),
   ].slice(0,5);
 
@@ -6063,7 +6063,7 @@ function PatientAppointments({ onBook }) {
               display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",
               flexShrink:0
             }}>
-              <div className="mono" style={{fontSize:11,opacity:.8,fontWeight:500}}>{/^\d{4}-\d{2}-\d{2}/.test(a.date) ? new Date(a.date).toLocaleDateString("ar-EG",{month:"short"}) : a.date.split("،")[0].slice(0,4)}</div>
+              <div className="mono" style={{fontSize:11,opacity:.8,fontWeight:500}}>{/^\d{4}-\d{2}-\d{2}/.test(a.date) ? new Date(a.date).toLocaleDateString("ar-EG-u-nu-latn",{month:"short"}) : a.date.split("،")[0].slice(0,4)}</div>
               <div className="mono" style={{fontSize:22,fontWeight:600,lineHeight:1}}>{/^\d{4}-\d{2}-\d{2}/.test(a.date) ? a.date.slice(8,10) : (a.date.match(/\d+/)?.[0] || "—")}</div>
             </div>
             <div style={{flex:1,minWidth:200}}>
@@ -6173,11 +6173,11 @@ function PatientBills() {
       <div className="rgrid c-sm" style={{"--gtc":"repeat(3,1fr)",gap:14,marginBottom:24}}>
         <div className="card card-pad">
           <div className="muted" style={{fontSize:11,textTransform:"uppercase",letterSpacing:".05em"}}>مدفوع هذه السنة</div>
-          <div className="mono" style={{fontSize:26,fontWeight:600,marginTop:4}}>EGP {paidThisYear.toLocaleString()}</div>
+          <div className="mono" style={{fontSize:26,fontWeight:600,marginTop:4}}>EGP {paidThisYear.toLocaleString("en-US")}</div>
         </div>
         <div className="card card-pad">
           <div className="muted" style={{fontSize:11,textTransform:"uppercase",letterSpacing:".05em"}}>معلّق</div>
-          <div className="mono" style={{fontSize:26,fontWeight:600,marginTop:4,color:pending>0?"var(--red)":"var(--green)"}}>EGP {pending.toLocaleString()}</div>
+          <div className="mono" style={{fontSize:26,fontWeight:600,marginTop:4,color:pending>0?"var(--red)":"var(--green)"}}>EGP {pending.toLocaleString("en-US")}</div>
         </div>
         <div className="card card-pad">
           <div className="muted" style={{fontSize:11,textTransform:"uppercase",letterSpacing:".05em"}}>جلسات متبقية</div>
@@ -6198,7 +6198,7 @@ function PatientBills() {
                 <td className="mono">{b.id}</td>
                 <td>{b.date}</td>
                 <td>{b.desc}</td>
-                <td className="mono" style={{fontWeight:600}}>EGP {b.amount.toLocaleString()}</td>
+                <td className="mono" style={{fontWeight:600}}>EGP {b.amount.toLocaleString("en-US")}</td>
                 <td>{b.method}</td>
                 <td><PayBadge s={b.status}/></td>
                 <td><button className="btn btn-ghost btn-icon" onClick={()=>{
