@@ -4043,9 +4043,12 @@ function DeptDoctorsPanel() {
             {specRoster.total===0 && <tr><td colSpan={8}><EmptyState icon={<I.Activity size={22}/>} title="لا أخصائيين" body={depts.length? "أضف أول أخصائي من زر «إضافة أخصائي».":"أضف قسمًا أولاً ثم أضف الأخصائيين."}/></td></tr>}
             {specRoster.view.map(s=>(
               <tr key={s.id}>
-                <td><div style={{display:"flex",alignItems:"center",gap:8}}>
+                <td><div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
                   <span className="av sm" style={{background:(s.color||"#7BBDE8")+"33",color:s.color||"var(--blue-700)"}}>{(s.name||"").split(" ").map(x=>x[0]||"").join("").slice(0,2)}</span>
                   {s.name}
+                  {(s.gender==="M"||s.gender==="F")
+                    ? <span className="badge b-grey" style={{fontSize:10.5}}>{s.gender==="M"?"ذكر":"أنثى"}</span>
+                    : <span className="badge b-amber" style={{fontSize:10.5,cursor:"pointer"}} title="لم يُحدَّد جنس الأخصائي — مطلوب لتقييد وصوله لمرضى نفس الجنس. اضغط «تعديل» لتحديده." onClick={()=>setSpecModal(s)}>⚠ حدِّد الجنس</span>}
                 </div></td>
                 <td className="muted" style={{fontSize:12.5}}>{deptName(s.department_id)}</td>
                 <td className="muted" style={{fontSize:12.5}}>{s.spec||"—"}</td>
@@ -4373,6 +4376,11 @@ function SpecialistModal({ row, depts, onClose }) {
   });
   const [busy, setBusy] = React.useState(false);
   const set = (k,v) => setF(s => ({ ...s, [k]: v }));
+  // Gender is set once and never changes: lock it as soon as the therapist
+  // already has one on record. A missing gender on an existing therapist is
+  // flagged so the owner sets it (required, and immutable afterwards).
+  const genderLocked = !isNew && (row.gender === "M" || row.gender === "F");
+  const genderMissing = !isNew && !(row.gender === "M" || row.gender === "F");
   function pickAccount(u) {
     setAccount(u);
     if (u && u.phone && !f.phone) set("phone", u.phone);
@@ -4411,6 +4419,15 @@ function SpecialistModal({ row, depts, onClose }) {
     <Modal title={isNew?"أخصائي جديد":"تعديل أخصائي"} onClose={onClose} width={600}
       footer={<><button className="btn btn-ghost" onClick={onClose}>إلغاء</button>
         <button className="btn btn-blue" disabled={busy} onClick={save}><I.Check size={13}/> حفظ</button></>}>
+      {genderMissing && (
+        <div style={{display:"flex",alignItems:"flex-start",gap:10,padding:"12px 14px",marginBottom:14,
+          background:"var(--amber-50,#fff7ed)",border:"1px solid var(--amber-200,#fed7aa)",borderRadius:12}}>
+          <I.AlertTriangle size={16} style={{color:"#b45309",flexShrink:0,marginTop:1}}/>
+          <div style={{fontSize:13,lineHeight:1.6,color:"#92400e"}}>
+            <strong>هذا الأخصائي بدون جنس محدَّد.</strong> حدِّد جنسه الآن — إلزامي لتقييد وصوله لمرضى نفس الجنس، ويُضبط مرة واحدة ولا يتغيّر بعد الحفظ.
+          </div>
+        </div>
+      )}
       <Field label="الحساب المرتبط" required hint={isNew ? "يظهر فقط حسابات دور «الأخصائي» غير المربوطة" : "الحساب المرتبط لا يتغيّر بعد الحفظ"}>
         <AuthUserPicker roleSlug="therapist" linkedRows={linkedRows} value={account} onChange={pickAccount} disabled={!isNew}/>
       </Field>
@@ -4435,10 +4452,15 @@ function SpecialistModal({ row, depts, onClose }) {
       </div>
       <div style={{height:12}}/>
       <div className="rgrid c-sm" style={{"--gtc":"1fr 1fr",gap:12}}>
-        <Field label="الجنس" required hint="يحدد المرضى الذين يمكن للأخصائي الوصول إليهم (نفس الجنس فقط)">
+        <Field label="الجنس" required hint={genderLocked ? "يُحدَّد مرة واحدة ولا يتغيّر بعد الحفظ" : "يحدد المرضى الذين يمكن للأخصائي الوصول إليهم (نفس الجنس فقط) — ولا يتغيّر بعد تحديده"}>
           <div style={{display:"flex",gap:6}}>
             {[{v:"F",l:"أنثى"},{v:"M",l:"ذكر"}].map(g=>(
-              <button key={g.v} type="button" className={"btn " + (f.gender===g.v?"btn-primary":"btn-secondary")} style={{flex:1,justifyContent:"center"}} onClick={()=>set("gender",g.v)}>{g.l}</button>
+              <button key={g.v} type="button" disabled={genderLocked}
+                className={"btn " + (f.gender===g.v?"btn-primary":"btn-secondary")}
+                style={{flex:1,justifyContent:"center",opacity:genderLocked&&f.gender!==g.v?.5:1,cursor:genderLocked?"default":"pointer"}}
+                onClick={()=>{ if(!genderLocked) set("gender",g.v); }}>
+                {g.l}{genderLocked && f.gender===g.v ? <I.Lock size={11} style={{marginInlineStart:4}}/> : null}
+              </button>
             ))}
           </div>
         </Field>
@@ -5280,7 +5302,7 @@ function NotFound({ go }) {
   );
 }
 
-Object.assign(window, { Reports, SettingsPage, NotFound });
+Object.assign(window, { Reports, SettingsPage, NotFound, SpecialistModal });
 
 
 // ─────────── App entrypoint ───────────
