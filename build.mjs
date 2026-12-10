@@ -14,6 +14,7 @@
 // Run this after any change to src/*.jsx, then commit dist/app.min.js.
 // ═══════════════════════════════════════════════════════════════════════
 import esbuild from "esbuild";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,3 +63,28 @@ fs.mkdirSync(path.join(root, "dist"), { recursive: true });
 const outPath = path.join(root, "dist", "app.min.js");
 fs.writeFileSync(outPath, bundle);
 console.log(`built dist/app.min.js — ${(bundle.length / 1024).toFixed(0)} KB from ${FILES.length} files`);
+
+// ── Cache-busting ──────────────────────────────────────────────────────
+// The app is served statically (cPanel) and index.html references
+// dist/app.min.js with no version token, so browsers/CDNs keep serving a
+// stale bundle after each deploy — users then see old behaviour until a hard
+// refresh. Stamp a content hash onto the <script src> so every new build
+// gets a fresh URL and is picked up automatically.
+const hash = crypto.createHash("sha1").update(bundle).digest("hex").slice(0, 10);
+const indexPath = path.join(root, "index.html");
+if (fs.existsSync(indexPath)) {
+  const html = fs.readFileSync(indexPath, "utf8");
+  // Match  src="dist/app.min.js"  or  src="dist/app.min.js?v=abc123"
+  const re = /(src=")(dist\/app\.min\.js)(\?v=[^"]*)?(")/;
+  if (re.test(html)) {
+    const next = html.replace(re, `$1$2?v=${hash}$4`);
+    if (next !== html) {
+      fs.writeFileSync(indexPath, next);
+      console.log(`stamped index.html — dist/app.min.js?v=${hash}`);
+    } else {
+      console.log(`index.html already current — v=${hash}`);
+    }
+  } else {
+    console.warn("index.html: dist/app.min.js <script> not found — skipped cache-bust stamp");
+  }
+}

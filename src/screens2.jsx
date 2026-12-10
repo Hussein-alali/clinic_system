@@ -1991,7 +1991,7 @@ function qpMethodLabel(id) {
 // underlying id never collide in the picks map.
 function qpSelKey(type, id) { return `${type}:${id}`; }
 
-function QuickPaymentModal({ onClose, onDone }) {
+function QuickPaymentModal({ onClose, onDone, initialPatient }) {
   // ── Search state ──────────────────────────────────────────
   const [query, setQuery] = React.useState("");
   const [results, setResults] = React.useState([]);
@@ -2054,6 +2054,15 @@ function QuickPaymentModal({ onClose, onDone }) {
     setPicks({});
     setError("");
   }
+
+  // Preselect a patient when opened from a "needs collection" row — skip the
+  // search step and load their financials straight away. Runs once on mount.
+  React.useEffect(() => {
+    if (initialPatient && (initialPatient.patient_id || initialPatient.id)) {
+      pickPatient(initialPatient);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function toggle(type, row, defaultAmount, label) {
     const key = qpSelKey(type, row);
