@@ -29,6 +29,7 @@ const I = {
   Calendar:(p)=> <Icon {...p} d={<><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></>}/>,
   Clipboard:(p)=> <Icon {...p} d={<><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h4"/></>}/>,
   Activity:(p)=> <Icon {...p} d="M22 12h-4l-3 9L9 3l-3 9H2"/>,
+  AlertTriangle:(p)=> <Icon {...p} d={<><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></>}/>,
   Package:(p)=> <Icon {...p} d={<><path d="m7.5 4.27 9 5.15"/><path d="M21 8.5 12 14 3 8.5"/><path d="M3 8.5v7L12 21l9-5.5v-7L12 3 3 8.5Z"/><path d="M12 14v7"/></>}/>,
   CreditCard:(p)=> <Icon {...p} d={<><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h2"/></>}/>,
   FileText:(p)=> <Icon {...p} d={<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></>}/>,
