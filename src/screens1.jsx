@@ -3013,7 +3013,7 @@ async function generateFromSchedule(patient, schedule, { startIso, sessions } = 
 // preferred time, treatment weekdays, and the consecutive-day override.
 // Saving only touches patient_schedules — past and already-created
 // appointments stay untouched; optional generation creates future rows.
-function RecurringScheduleModal({ patient, onClose }) {
+function RecurringScheduleModal({ patient, onClose, defaultSessions }) {
   window.useDataVersion && window.useDataVersion();
   const pid = patient.patient_id || patient.id;
   const existing = scheduleForPatient(pid);
@@ -3025,7 +3025,9 @@ function RecurringScheduleModal({ patient, onClose }) {
     (existing && existing.therapist_id) || patient.therapist_id || "");
   const [allowConsecutive, setAllowConsecutive] = React.useState(Boolean(existing && existing.allow_consecutive));
   const [startIso, setStartIso] = React.useState(offsetIso(todayIso(), 1));
-  const [sessions, setSessions] = React.useState(12);
+  // Default the session count to the chosen package's number of sessions, so
+  // the generated appointments match the package exactly (not a hardcoded 12).
+  const [sessions, setSessions] = React.useState(() => Number(defaultSessions) > 0 ? Number(defaultSessions) : 12);
   const [busy, setBusy] = React.useState(false);
 
   const toggleDay = (d) => setDays(prev =>
@@ -4154,6 +4156,10 @@ function PackageStep({ picks, update, patient, activeSub, hasActivePackage }) {
   const activePackages = (DATA.packages || []).filter(p => p.active !== false);
   const chosenPkg = picks.packageId ? activePackages.find(p => p.id === picks.packageId) : null;
   const exhausted = !!(activeSub && !(activeSub.remaining > 0));
+  // Sessions to generate = the chosen/active package's session count, so the
+  // weekly schedule matches the package instead of a generic default.
+  const pkgSessions = (chosenPkg && Number(chosenPkg.sessions)) ||
+                      (hasActivePackage && Number(activeSub.total_sessions)) || 0;
 
   return (
     <div>
@@ -4241,13 +4247,14 @@ function PackageStep({ picks, update, patient, activeSub, hasActivePackage }) {
       </div>
 
       {schedOpen && patient && (
-        <RecurringScheduleModal patient={patient} onClose={()=>setSchedOpen(false)}/>
+        <RecurringScheduleModal patient={patient} defaultSessions={pkgSessions} onClose={()=>setSchedOpen(false)}/>
       )}
     </div>
   );
 }
 
 function BookingFlow({ onDone }) {
+  window.useDataVersion && window.useDataVersion();
   const [step, setStep] = React.useState(1);
   const [picks, setPicks] = React.useState({
     // Step 1 — patient first: pick an existing record or enter initial info.
@@ -4325,15 +4332,19 @@ function BookingFlow({ onDone }) {
     });
   }
 
-  async function confirm() {
+  async function confirm(overrides = {}) {
+    // Overrides let the date step confirm directly with the patient's fixed
+    // schedule time (so the time step isn't repeated when it's already known).
+    const date = overrides.date != null ? overrides.date : picks.date;
+    const slot = overrides.slot != null ? overrides.slot : picks.slot;
     if (!picks.therapist) return window.showToast && window.showToast("اختر الأخصائي", "error");
-    if (!picks.date) return window.showToast && window.showToast("اختر التاريخ", "error");
-    if (!picks.slot) return window.showToast && window.showToast("اختر الوقت", "error");
+    if (!date) return window.showToast && window.showToast("اختر التاريخ", "error");
+    if (!slot) return window.showToast && window.showToast("اختر الوقت", "error");
     if (!patientStepValid()) return;
     // Default rule: one free day between the patient's sessions unless the
     // therapist explicitly overrides (checkbox in the time step).
     if (selectedPatient && !picks.allowConsecutive) {
-      const clash = violatesFreeDayRule(selectedPatient.patient_id || selectedPatient.id, picks.date);
+      const clash = violatesFreeDayRule(selectedPatient.patient_id || selectedPatient.id, date);
       if (clash) {
         return window.showToast && window.showToast(
           `للمريض موعد في ${apptDateIso(clash)} — القاعدة تتطلب يوم راحة بين الجلسات. فعّل «السماح بأيام متتالية» للتجاوز.`,
@@ -4388,8 +4399,8 @@ function BookingFlow({ onDone }) {
         dr: doctor ? doctor.name : "",
         th: picks.therapist || "",
         dept: dept ? dept.name_ar : "",
-        date: picks.date,
-        time: picks.slot,
+        date: date,
+        time: slot,
         status: "مؤكد",
         type: doctor ? `جلسة + استشارة ${dept ? dept.name_ar : "طبيب"}` : "جلسة علاج طبيعي",
         notes: picks.notes || "",
@@ -4398,11 +4409,11 @@ function BookingFlow({ onDone }) {
       });
       // "Update Preferred Time": only rewrite the saved fixed time when the
       // receptionist explicitly asked — one-time changes leave it alone.
-      if (picks.updatePreferredTime && patientSchedule && picks.slot !== patientSchedule.time) {
+      if (picks.updatePreferredTime && patientSchedule && slot !== patientSchedule.time) {
         await window.KineticData.upsert("schedules", {
           ...patientSchedule,
           schedule_id: patientSchedule.schedule_id || patientSchedule.id,
-          time: picks.slot,
+          time: slot,
           updated_at: new Date().toISOString(),
         });
       }
@@ -4456,7 +4467,22 @@ function BookingFlow({ onDone }) {
           selected={picks.therapist}
         /> : <EmptyState icon={<I.Users size={22}/>} title="لا أخصائيين بعد" body="أضف الأخصائيين من الإعدادات."/>)}
         {step===4 && <OptionalDoctorStep picks={picks} update={update} onSkip={()=>{ update({doctorId:null, deptId:null}); setStep(5); }} onPicked={()=>setStep(5)}/>}
-        {step===5 && <DatePick value={picks.date} onPick={v=>{ update({date:v}); next();}} schedule={patientSchedule} patient={selectedPatient} onGenerated={onDone}/>}
+        {step===5 && <DatePick value={picks.date} onPick={v=>{
+          update({date:v});
+          // If the patient has a fixed schedule time that is free for the
+          // chosen therapist on this date, the time is already decided — skip
+          // the time step and confirm directly instead of asking again.
+          const t = patientSchedule && patientSchedule.time;
+          if (t) {
+            const thRow = (DATA.therapists||[]).find(x=>x.name===picks.therapist);
+            if (!therapistBusyAt(picks.therapist, thRow && thRow.id, v, t)) {
+              update({ slot: t });
+              confirm({ date: v, slot: t });
+              return;
+            }
+          }
+          next();
+        }} schedule={patientSchedule} patient={selectedPatient} onGenerated={onDone}/>}
         {step===6 && <SlotPick picks={picks} update={update} schedule={patientSchedule}/>}
       </div>
 

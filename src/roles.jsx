@@ -63,13 +63,31 @@ function myTherapistId(){
   const t = (DATA.therapists || []).find(x => x.name === nm);
   return t ? t.id : null;
 }
+// The logged-in therapist's own gender ("M"/"F"), used to restrict their
+// access to same-gender patients. null when unknown (then no gender filter).
+function myTherapistRow(){
+  const nm = myName();
+  const uid = window.ME && window.ME.id;
+  return (DATA.therapists || []).find(x =>
+    (nm && x.name === nm) || (uid && x.auth_uid && x.auth_uid === uid)) || null;
+}
+function myTherapistGender(){
+  const t = myTherapistRow();
+  return t && (t.gender === "M" || t.gender === "F") ? t.gender : null;
+}
+// A male therapist accesses only male patients, a female therapist only female
+// patients. Applied on top of the existing assignment scope. When the
+// therapist's gender isn't set, the filter is skipped (nothing changes).
+function sameGenderPatient(p, g){ return !g || p.gender === g; }
 function scopePatients(list){
   const me = window.ME;
   if (!me || me.scope==="all" || me.scope==="reception") return list;
   const nm = myName();
   if (me.scope==="doctor")    return list.filter(p=>p.dr===nm);
-  if (me.scope==="therapist") { const tid = myTherapistId();
-    return list.filter(p=>p.th===nm || (tid && p.therapist_id===tid)); }
+  if (me.scope==="therapist") {
+    const tid = myTherapistId(), g = myTherapistGender();
+    return list.filter(p=>(p.th===nm || (tid && p.therapist_id===tid)) && sameGenderPatient(p, g));
+  }
   return list;
 }
 function scopeAppts(list){
@@ -77,8 +95,16 @@ function scopeAppts(list){
   if (!me || me.scope==="all" || me.scope==="reception") return list;
   const nm = myName();
   if (me.scope==="doctor")    return list.filter(a=>a.dr===nm);
-  if (me.scope==="therapist") { const tid = myTherapistId();
-    return list.filter(a=>a.th===nm || (tid && a.therapist_id===tid)); }
+  if (me.scope==="therapist") {
+    const tid = myTherapistId(), g = myTherapistGender();
+    let out = list.filter(a=>a.th===nm || (tid && a.therapist_id===tid));
+    if (g) {
+      const byId = {};
+      (DATA.patients || []).forEach(p => { byId[p.patient_id || p.id] = p; });
+      out = out.filter(a => { const p = byId[a.patient_id || a.pid]; return p && p.gender === g; });
+    }
+    return out;
+  }
   return list;
 }
 function scopeTherapists(list){

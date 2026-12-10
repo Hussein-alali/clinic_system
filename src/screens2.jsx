@@ -4368,6 +4368,7 @@ function SpecialistModal({ row, depts, onClose }) {
     notes: row.notes || "",
     color: row.color || "#7BBDE8",
     max: row.max != null ? row.max : 8,
+    gender: (row.gender === "M" || row.gender === "F") ? row.gender : "",
     active: row.active !== false,
   });
   const [busy, setBusy] = React.useState(false);
@@ -4382,6 +4383,7 @@ function SpecialistModal({ row, depts, onClose }) {
     }
     if (!depts.length) return window.showToast && window.showToast("أضف قسمًا أولاً","error");
     if (!f.department_id) return window.showToast && window.showToast("اختر القسم","error");
+    if (!f.gender) return window.showToast && window.showToast("اختر جنس الأخصائي (يحدد المرضى الذين يمكنه الوصول إليهم)","error");
     setBusy(true);
     try {
       const name = (account && account.name) ? account.name.trim() : (row.name || "").trim();
@@ -4396,6 +4398,7 @@ function SpecialistModal({ row, depts, onClose }) {
         license_number: f.license_number.trim() || null,
         notes: f.notes.trim() || null,
         color: f.color, max: Number(f.max) || 0,
+        gender: f.gender || null,
         active: !!f.active,
       });
       if (res && res._ok === false) throw new Error(friendlyRosterError(res._error, "أخصائي"));
@@ -4432,6 +4435,13 @@ function SpecialistModal({ row, depts, onClose }) {
       </div>
       <div style={{height:12}}/>
       <div className="rgrid c-sm" style={{"--gtc":"1fr 1fr",gap:12}}>
+        <Field label="الجنس" required hint="يحدد المرضى الذين يمكن للأخصائي الوصول إليهم (نفس الجنس فقط)">
+          <div style={{display:"flex",gap:6}}>
+            {[{v:"F",l:"أنثى"},{v:"M",l:"ذكر"}].map(g=>(
+              <button key={g.v} type="button" className={"btn " + (f.gender===g.v?"btn-primary":"btn-secondary")} style={{flex:1,justifyContent:"center"}} onClick={()=>set("gender",g.v)}>{g.l}</button>
+            ))}
+          </div>
+        </Field>
         <Field label="الهاتف"><input className="input" value={f.phone} onChange={e=>set("phone",e.target.value)} placeholder="+20 …"/></Field>
         <Field label="الحد الأقصى للجلسات/يوم"><input className="input" type="number" min="0" max="60" value={f.max} onChange={e=>set("max",e.target.value)}/></Field>
       </div>
