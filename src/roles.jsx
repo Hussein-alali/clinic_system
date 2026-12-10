@@ -122,6 +122,22 @@ function scopePayments(list){
     return false;
   });
 }
+// Treatment-session log: gate by the caller's visible patient set, so a
+// therapist only sees session records for same-gender patients (not their
+// colleagues' sessions for the other gender). Reception/admin see everything.
+function scopeSessions(list){
+  const me = window.ME;
+  if (!me || me.scope==="all" || me.scope==="reception") return list;
+  const patients = scopePatients(DATA.patients || []);
+  const allowedNames = new Set(patients.map(p=>p.name));
+  const allowedIds   = new Set(patients.map(p=>p.id || p.patient_id));
+  return list.filter(s => {
+    if (s.patient_id && allowedIds.has(s.patient_id)) return true;
+    if (s.pid && allowedIds.has(s.pid)) return true;
+    if (s.patient && allowedNames.has(s.patient)) return true;
+    return false;
+  });
+}
 
 // Empty-name safe: filter falsy pieces before taking initial characters so
 // double-spaces don't produce "undefined" strings.
@@ -136,7 +152,7 @@ const initialsOf = (n)=> (n||"")
 Object.assign(window, {
   ROLE_PROFILES, ROLE_ROUTES, ROLE_DASH_LABEL, ROLE_DEFAULT,
   roleScope, roleDefaultRoute, roleAllows,
-  scopePatients, scopeAppts, scopeTherapists, scopePayments, initialsOf,
+  scopePatients, scopeAppts, scopeTherapists, scopePayments, scopeSessions, initialsOf,
 });
 
 

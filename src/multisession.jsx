@@ -77,7 +77,10 @@ function ConcurrentSessions(){
   // Rebuild cards for DB rows that are in progress but not on screen —
   // this is what makes running sessions survive navigation/refresh.
   React.useEffect(() => {
-    const running = (DATA.sessions || []).filter(r => r.status === "in_progress");
+    // Scope by gender like the session log: a therapist only sees/restores
+    // in-progress sessions for same-gender patients, not colleagues' sessions.
+    const inProgress = (DATA.sessions || []).filter(r => r.status === "in_progress");
+    const running = window.scopeSessions ? window.scopeSessions(inProgress) : inProgress;
     const have = new Set(sessions.map(x => x.id));
     const missing = running.filter(r => !have.has(r.session_id || r.id));
     if (!missing.length) return;
