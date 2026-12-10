@@ -4041,28 +4041,63 @@ function RescheduleModal({ appt, onClose, onSave, therapists }) {
 
 function AppointmentList() {
   const [statusFilter, setStatusFilter] = React.useState("الكل");
+  // Date filter — the book is large, so the list defaults to TODAY. Chips
+  // give اليوم / غدًا / الكل, and the date picker jumps to any specific day.
+  const todayIso = new Date().toISOString().slice(0,10);
+  const tomorrowIso = new Date(Date.now()+864e5).toISOString().slice(0,10);
+  const [dateMode, setDateMode] = React.useState("today"); // today | tomorrow | all | custom
+  const [customDate, setCustomDate] = React.useState(todayIso);
+  const [search, setSearch] = React.useState("");
+
+  const dayLabel = (iso) =>
+    iso===todayIso ? "اليوم" : iso===tomorrowIso ? "غدًا"
+    : new Date(iso+"T00:00:00").toLocaleDateString("ar-EG-u-nu-latn",{day:"numeric",month:"short",year:"numeric"});
+
   const all = (window.scopeAppts ? window.scopeAppts(DATA.appts) : DATA.appts).filter(a=>a.status !== "متاح");
-  const filtered = statusFilter==="الكل" ? all : all.filter(a => a.status === statusFilter);
+  const wantDate = dateMode==="today" ? todayIso : dateMode==="tomorrow" ? tomorrowIso : dateMode==="custom" ? customDate : null;
+  const q = search.trim().toLowerCase();
+  const filtered = all.filter(a => {
+    if (statusFilter!=="الكل" && a.status !== statusFilter) return false;
+    if (wantDate && apptDayOf(a) !== wantDate) return false;
+    if (q) {
+      const hay = `${a.patient||""} ${a.dr||""} ${a.th||""} ${a.type||""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
   return (
     <div>
       <div className="card" style={{padding:14,marginBottom:14,display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
-        <div style={{position:"relative",flex:"1 1 320px",maxWidth:380}}>
+        <div style={{position:"relative",flex:"1 1 260px",maxWidth:340}}>
           <I.Search size={14} style={{position:"absolute",left:11,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
-          <input className="input" placeholder="ابحث في المواعيد…" style={{paddingLeft:32}}/>
+          <input className="input" placeholder="ابحث في المواعيد…" style={{paddingLeft:32}} value={search} onChange={e=>setSearch(e.target.value)}/>
         </div>
         <div className="seg">
           {["الكل","مؤكد","معلّق","مكتمل","ملغي"].map(s=>(
             <button key={s} className={statusFilter===s?"on":""} onClick={()=>setStatusFilter(s)}>{s}</button>
           ))}
         </div>
+        <div className="seg">
+          {[["today","اليوم"],["tomorrow","غدًا"],["all","الكل"]].map(([v,l])=>(
+            <button key={v} className={dateMode===v?"on":""} onClick={()=>setDateMode(v)}>{l}</button>
+          ))}
+        </div>
+        <input className="input" type="date" style={{width:"auto",minWidth:150,flex:"0 0 auto"}}
+          value={dateMode==="custom"?customDate:(wantDate||"")}
+          onChange={e=>{ setCustomDate(e.target.value); setDateMode(e.target.value?"custom":"all"); }}
+          title="اختر يومًا محددًا"/>
       </div>
       <div className="card" style={{overflow:"hidden"}}>
         <div className="tbl-scroll">
         <table className="tbl">
-          <thead><tr><th>وقت</th><th>المريض</th><th>الطبيب</th><th>الأخصائي</th><th>الغرفة</th><th>النوع</th><th>الحالة</th><th></th></tr></thead>
+          <thead><tr><th>التاريخ</th><th>وقت</th><th>المريض</th><th>الطبيب</th><th>الأخصائي</th><th>الغرفة</th><th>النوع</th><th>الحالة</th><th></th></tr></thead>
           <tbody>
+            {filtered.length===0 && (
+              <tr><td colSpan={9} style={{textAlign:"center",padding:"28px 0",color:"var(--ink-400)",fontSize:13}}>لا مواعيد مطابقة.</td></tr>
+            )}
             {filtered.map(a=>(
               <tr key={a.id}>
+                <td style={{whiteSpace:"nowrap"}}><span className="mono" style={{fontSize:12}}>{dayLabel(apptDayOf(a))}</span></td>
                 <td><span className="mono" style={{fontWeight:600}}>{a.time}</span> <span className="muted">· {a.dur}m</span></td>
                 <td>
                   <div style={{display:"flex",alignItems:"center",gap:8}}>

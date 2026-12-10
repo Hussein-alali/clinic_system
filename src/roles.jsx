@@ -284,22 +284,51 @@ window.ExpenseModal = ExpenseModal;
 function ReceptionDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
+  // When set, QuickPay opens pre-selected on this patient (from the
+  // "needs collection" list). { patient_id, id, name }.
+  const [payFor, setPayFor] = React.useState(null);
   const [subOpen, setSubOpen] = React.useState(false);
+  const today = new Date().toISOString().slice(0,10);
+  const apptDay = a => String((a && (a.date || a.created_at)) || "").slice(0,10);
   const appts   = DATA.appts;
-  const booked  = appts.filter(a=>a.status!=="متاح");
-  const free    = appts.filter(a=>a.status==="متاح");
-  const waiting = appts.filter(a=>a.status==="مؤكد"||a.status==="معلّق");
+  // The dashboard is a "today" view: the arrival queue and the day counters
+  // only count appointments whose date is today — not the whole book.
+  const todays  = appts.filter(a => apptDay(a) === today);
+  const booked  = todays.filter(a=>a.status!=="متاح");
+  const free    = todays.filter(a=>a.status==="متاح");
+  const waiting = todays.filter(a=>a.status==="مؤكد"||a.status==="معلّق");
   // "Today's cash" — only invoices dated today. Seed rows use ISO date
   // strings; live rows may use `created_at`. Fallback to all-time is fine
   // for demo mode.
-  const today = new Date().toISOString().slice(0,10);
-  const todaysInvoices = DATA.payments.filter(p => {
+  const todaysInvoices = (DATA.payments||[]).filter(p => {
     const d = (p.date || p.created_at || "").slice(0,10);
     return !d || d === today;
   });
   const collected   = todaysInvoices.reduce((s,p)=>s+p.paid,0);
   const outstanding = todaysInvoices.reduce((s,p)=>s+(p.amount-p.paid),0);
-  const unpaid      = DATA.payments.filter(p=>p.status!=="مدفوع");
+  // "Needs collection" — patients who still owe money: unpaid/partial
+  // invoices plus package subscriptions whose price isn't fully paid
+  // (installments). Grouped per patient so each row = one person to charge
+  // via دفع سريع. (Payments/invoices pages were removed, so collection now
+  // happens through Quick Pay.)
+  const collect = React.useMemo(() => {
+    const byPatient = {};
+    const add = (pid, name, remaining) => {
+      if (!pid || !(remaining > 0)) return;
+      const k = String(pid);
+      if (!byPatient[k]) byPatient[k] = { patient_id: pid, name: name || "—", remaining: 0 };
+      byPatient[k].remaining += remaining;
+    };
+    (DATA.payments || []).forEach(v => {
+      if (v.status === "مدفوع") return;
+      add(v.patient_id, v.patient, (Number(v.amount)||0) - (Number(v.paid)||0));
+    });
+    (DATA.subscriptions || []).forEach(s => {
+      if (s.status === "cancelled" || s.status === "expired") return;
+      add(s.patient_id, s.patient, (Number(s.price)||0) - (Number(s.paid)||0));
+    });
+    return Object.values(byPatient).sort((a,b)=>b.remaining-a.remaining);
+  }, [DATA.payments, DATA.subscriptions]);
 
   return (
     <Page>
@@ -360,26 +389,39 @@ function ReceptionDashboard({ go, user }){
           <div className="card card-pad">
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
               <div className="h2">فواتير تحتاج تحصيل</div>
-              <span className="badge b-amber">{unpaid.length}</span>
+              <span className="badge b-amber">{collect.length}</span>
             </div>
-            <div style={{display:"flex",flexDirection:"column",gap:10}}>
-              {unpaid.slice(0,4).map(p=>(
-                <div key={p.id} style={{display:"flex",alignItems:"center",gap:10}}>
-                  <div className="av sm" style={{background:"var(--ink-100)",color:"var(--ink-700)"}}>{initialsOf(p.patient)}</div>
-                  <div style={{flex:1,minWidth:0}}><div style={{fontSize:12.5,fontWeight:500}}>{p.patient}</div><div className="mono" style={{fontSize:11,color:"var(--ink-500)"}}>{p.id}</div></div>
-                  <div style={{textAlign:"left"}}><div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {(p.amount-p.paid).toLocaleString("en-US")}</div><PayBadge s={p.status}/></div>
-                </div>
+            <div style={{display:"flex",flexDirection:"column",gap:6}}>
+              {collect.length===0 && (
+                <div className="muted" style={{fontSize:12.5,padding:"14px 0",textAlign:"center"}}>لا مستحقات معلّقة حاليًا.</div>
+              )}
+              {collect.slice(0,5).map(p=>(
+                <button key={p.patient_id} type="button"
+                  onClick={()=>{ setPayFor(p); setQuickPayOpen(true); }}
+                  title="تحصيل عبر الدفع السريع"
+                  style={{display:"flex",alignItems:"center",gap:10,width:"100%",textAlign:"inherit",
+                          background:"transparent",border:"none",padding:"6px 4px",borderRadius:10,cursor:"pointer",fontFamily:"inherit"}}
+                  onMouseEnter={e=>e.currentTarget.style.background="var(--ink-50)"}
+                  onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                  <div className="av sm" style={{background:"var(--ink-100)",color:"var(--ink-700)"}}>{initialsOf(p.name)}</div>
+                  <div style={{flex:1,minWidth:0}}><div style={{fontSize:12.5,fontWeight:500,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{p.name}</div><div className="mono" style={{fontSize:11,color:"var(--ink-500)"}}>{p.patient_id}</div></div>
+                  <div style={{textAlign:"left",display:"flex",alignItems:"center",gap:6}}>
+                    <div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {Math.round(p.remaining).toLocaleString("en-US")}</div>
+                    <I.CreditCard size={13} style={{color:"var(--blue-600)"}}/>
+                  </div>
+                </button>
               ))}
             </div>
-            <button className="btn btn-blue" style={{width:"100%",justifyContent:"center",marginTop:14}} onClick={()=>go("payments")}>فتح المدفوعات <I.ArrowRight size={13}/></button>
+            <button className="btn btn-blue" style={{width:"100%",justifyContent:"center",marginTop:14}} onClick={()=>{ setPayFor(null); setQuickPayOpen(true); }}><I.CreditCard size={13}/> دفع سريع</button>
           </div>
         </div>
       </div>
 
       {quickPayOpen && window.QuickPaymentModal && (
         <window.QuickPaymentModal
-          onClose={()=>setQuickPayOpen(false)}
-          onDone={()=>setQuickPayOpen(false)}
+          initialPatient={payFor}
+          onClose={()=>{ setQuickPayOpen(false); setPayFor(null); }}
+          onDone={()=>{ setQuickPayOpen(false); setPayFor(null); }}
         />
       )}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
@@ -503,55 +545,22 @@ function TherapistDashboard({ go, user }){
         <StatCard label="حِملي اليوم"  value={`${meT.load}/${meT.max}`} accent="#3A7FB5" icon={<I.Activity size={15}/>}/>
       </div>
 
-      <div className="rgrid c-lg" style={{"--gtc":"1.3fr 1fr"}}>
-        {/* Schedule timeline */}
-        <div className="card card-pad">
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
-            <div><div className="h2">جدولي اليوم</div><div className="muted" style={{fontSize:12.5,marginTop:2}}>اضغط لبدء الجلسة وتسجيل الملاحظات</div></div>
-            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("sessions")}>جلسات اليوم <I.ArrowRight size={12}/></button>
-          </div>
-          <div style={{display:"flex",flexDirection:"column",gap:8}}>
-            {myAppts.map(a=>(
-              <ApptRow key={a.id} a={a} right={
-                a.status==="مكتمل" ? <span className="badge b-green"><I.Check size={11}/>تمت</span>
-                : <button className="btn btn-blue" style={{fontSize:12,padding:"6px 10px"}} onClick={()=>go("sessions")}>بدء الجلسة <I.ArrowRight size={11}/></button>
-              }/>
-            ))}
-            {myAppts.length===0 && <div className="muted" style={{fontSize:13,padding:"20px 0",textAlign:"center"}}>لا جلسات اليوم.</div>}
-          </div>
+      {/* Schedule timeline — the therapist's day. The "assigned patients"
+          card was removed at the therapist's request; the caseload count
+          still shows in the "مرضاي" stat above. */}
+      <div className="card card-pad">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+          <div><div className="h2">جدولي اليوم</div><div className="muted" style={{fontSize:12.5,marginTop:2}}>اضغط لبدء الجلسة وتسجيل الملاحظات</div></div>
+          <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("sessions")}>جلسات اليوم <I.ArrowRight size={12}/></button>
         </div>
-
-        {/* My assigned patients */}
-        <div className="card card-pad">
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
-            <div className="h2">مرضاي المسندون</div>
-            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("patients")}>عرض الكل <I.ArrowRight size={12}/></button>
-          </div>
-          <div style={{display:"flex",flexDirection:"column",gap:12}}>
-            {myPatients.map(p=>{
-              // Pull the package size out of the pkg label ("12 Sessions", "24 جلسة", …).
-              // Fall back to Math.max so a stale/missing pkg doesn't produce >100% bars.
-              const pkgMatch = (p.pkg || "").match(/(\d+)/);
-              const total = pkgMatch ? parseInt(pkgMatch[1], 10) : Math.max(12, (p.remain || 0));
-              const done = Math.max(0, total - (p.remain || 0));
-              const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
-              return (
-                <div key={p.id} style={{cursor:"pointer"}} onClick={()=>go("patients")}>
-                  <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}>
-                    <div className="av md">{initialsOf(p.name)}</div>
-                    <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:13,fontWeight:500}}>{p.name}</div>
-                      <div className="muted" style={{fontSize:11.5,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{p.diag}</div>
-                    </div>
-                    <span className="mono" style={{fontSize:11.5,color:"var(--ink-700)"}}>{done}/{total}</span>
-                  </div>
-                  <div style={{height:5,background:"var(--ink-100)",borderRadius:999,overflow:"hidden"}}>
-                    <div style={{height:"100%",width:`${pct}%`,background:"var(--blue-500)",borderRadius:999}}/>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {myAppts.map(a=>(
+            <ApptRow key={a.id} a={a} right={
+              a.status==="مكتمل" ? <span className="badge b-green"><I.Check size={11}/>تمت</span>
+              : <button className="btn btn-blue" style={{fontSize:12,padding:"6px 10px"}} onClick={()=>go("sessions")}>بدء الجلسة <I.ArrowRight size={11}/></button>
+            }/>
+          ))}
+          {myAppts.length===0 && <div className="muted" style={{fontSize:13,padding:"20px 0",textAlign:"center"}}>لا جلسات اليوم.</div>}
         </div>
       </div>
     </Page>
