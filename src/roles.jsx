@@ -107,6 +107,19 @@ function scopeTherapists(list){
   if (me && me.scope==="therapist") return list.filter(t=>t.name===myName());
   return list;
 }
+// Therapists a user may see LISTED (e.g. the session-log filter dropdown): a
+// therapist sees only same-gender colleagues (and themselves); reception/admin
+// see all. When the therapist's own gender isn't set, nothing is filtered.
+function scopeTherapistList(list){
+  const me = window.ME;
+  if (!me || me.scope==="all" || me.scope==="reception") return list;
+  if (me.scope==="therapist") {
+    const g = myTherapistGender();
+    if (!g) return list;
+    return list.filter(t => t.gender === g);
+  }
+  return list;
+}
 // Payments: gate by the caller's visible patient set. Doctor/therapist only
 // see invoices for patients on their caseload.
 function scopePayments(list){
@@ -152,7 +165,8 @@ const initialsOf = (n)=> (n||"")
 Object.assign(window, {
   ROLE_PROFILES, ROLE_ROUTES, ROLE_DASH_LABEL, ROLE_DEFAULT,
   roleScope, roleDefaultRoute, roleAllows,
-  scopePatients, scopeAppts, scopeTherapists, scopePayments, scopeSessions, initialsOf,
+  scopePatients, scopeAppts, scopeTherapists, scopePayments, scopeSessions,
+  scopeTherapistList, initialsOf,
 });
 
 

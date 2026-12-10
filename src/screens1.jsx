@@ -540,8 +540,13 @@ function Patients({ go }) {
             if(e.target.files[0]){if(window.showToast)window.showToast(`تم استيراد ${e.target.files[0].name}`,"success");}
             e.target.value="";
           }}/>
-          <button className="btn btn-secondary" onClick={()=>csvRef.current&&csvRef.current.click()}><I.Upload size={14}/> استيراد CSV</button>
-          <button className="btn btn-blue" onClick={()=>setView("add")}><I.Plus size={14}/> مريض جديد</button>
+          {/* Therapists don't register patients — only reception/doctor/admin do. */}
+          {(window.ME && window.ME.scope) !== "therapist" && (
+            <>
+              <button className="btn btn-secondary" onClick={()=>csvRef.current&&csvRef.current.click()}><I.Upload size={14}/> استيراد CSV</button>
+              <button className="btn btn-blue" onClick={()=>setView("add")}><I.Plus size={14}/> مريض جديد</button>
+            </>
+          )}
         </div>
       </div>
 
