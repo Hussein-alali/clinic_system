@@ -1098,23 +1098,43 @@ function PainTrendChart() {
 }
 
 function SessionHistoryList() {
+  window.useDataVersion && window.useDataVersion();
+  const [q, setQ] = React.useState("");
+  const [therapist, setTherapist] = React.useState("");   // "" = all
+  const [range, setRange] = React.useState("30");          // days, or "all"
+  // Only same-gender colleagues appear in the filter for a therapist; the log
+  // itself is already scoped to same-gender patients' sessions.
+  const therapists = window.scopeTherapistList
+    ? window.scopeTherapistList(DATA.therapists || [])
+    : (DATA.therapists || []);
   return (
     <div>
       <div className="card" style={{padding:14,marginBottom:14,display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
         <div style={{position:"relative",flex:"1 1 320px",maxWidth:380}}>
           <I.Search size={14} style={{position:"absolute",left:11,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
-          <input className="input" placeholder="ابحث بالمريض أو الملاحظة…" style={{paddingLeft:32}}/>
+          <input className="input" placeholder="ابحث بالمريض أو الملاحظة…" style={{paddingLeft:32}}
+            value={q} onChange={e=>setQ(e.target.value)}/>
         </div>
-        <select className="input" style={{width:"auto",minWidth:150,flex:"0 1 180px"}}><option>كل الأخصائيين</option>{DATA.therapists.map(t=><option key={t.id||t.name}>{t.name}</option>)}</select>
-        <select className="input" style={{width:"auto",minWidth:150,flex:"0 1 180px"}}><option>آخر 30 يوم</option><option>هذا الأسبوع</option></select>
+        <select className="input" style={{width:"auto",minWidth:150,flex:"0 1 180px"}}
+          value={therapist} onChange={e=>setTherapist(e.target.value)}>
+          <option value="">كل الأخصائيين</option>
+          {therapists.map(t=><option key={t.id||t.name} value={t.name}>{t.name}</option>)}
+        </select>
+        <select className="input" style={{width:"auto",minWidth:150,flex:"0 1 180px"}}
+          value={range} onChange={e=>setRange(e.target.value)}>
+          <option value="7">آخر 7 أيام</option>
+          <option value="30">آخر 30 يوم</option>
+          <option value="90">آخر 90 يوم</option>
+          <option value="all">كل الفترات</option>
+        </select>
       </div>
 
-      <SessionTimeline/>
+      <SessionTimeline filter={{ q, therapist, range }}/>
     </div>
   );
 }
 
-function SessionTimeline({ mini, p }) {
+function SessionTimeline({ mini, p, filter }) {
   window.useDataVersion && window.useDataVersion();
   const [notesModal, setNotesModal] = React.useState(null);
   const [diagModal, setDiagModal]   = React.useState(null); // session row → show patient's diagnosis history
@@ -1148,9 +1168,27 @@ function SessionTimeline({ mini, p }) {
   // Inside a patient profile the patient is already visible to this role; in the
   // global session log, scope by gender so a therapist only sees session records
   // for same-gender patients (not colleagues' sessions for the other gender).
-  const rows = p
+  const scoped = p
     ? completed.filter(s => s.patient_id === pid || s.patient === p.name)
     : (window.scopeSessions ? window.scopeSessions(completed) : completed);
+  // Apply the session-log filters (search / therapist / date range) when given.
+  const f = filter || {};
+  let rows = scoped;
+  if (f.q && f.q.trim()) {
+    const q = f.q.trim().toLowerCase();
+    rows = rows.filter(s =>
+      String(s.patient || "").toLowerCase().includes(q) ||
+      String(s.notes || s.session_notes || "").toLowerCase().includes(q));
+  }
+  if (f.therapist) rows = rows.filter(s => String(s.therapist || "") === f.therapist);
+  if (f.range && f.range !== "all") {
+    const days = Number(f.range) || 30;
+    const cutoff = Date.now() - days * 864e5;
+    rows = rows.filter(s => {
+      const d = Date.parse(s.date || s.created_at || "");
+      return isNaN(d) ? true : d >= cutoff;
+    });
+  }
   if (rows.length === 0) {
     return <EmptyState icon={<I.Activity size={22}/>} title="لا جلسات مسجلة بعد" body="ستظهر الجلسات هنا بعد تسجيلها من شاشة الجلسات."/>;
   }
