@@ -615,7 +615,7 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
         {/* pain & mood */}
         <div className="card card-pad">
           <div className="h3" style={{marginBottom:14}}>تسجيل الألم والمزاج</div>
-          <div className="label">مستوى الألم (٠ – ١٠)</div>
+          <div className="label">مستوى الألم (0 – 10)</div>
           <div style={{display:"flex",gap:5,marginBottom:6,flexWrap:"wrap"}}>
             {Array.from({length:11},(_,i)=>i).map(n=>{
               const color = n<=3?"#3FA984":n<=6?"#D49044":"#D8665A";
@@ -979,7 +979,7 @@ function PlanHistoryModal({ plan, onClose }){
     return ()=>{ on = false; };
   }, [plan.treatment_id]);
 
-  const fmtWhen = (d)=>{ try { return new Date(d).toLocaleString("ar-EG"); } catch { return String(d||""); } };
+  const fmtWhen = (d)=>{ try { return new Date(d).toLocaleString("ar-EG-u-nu-latn"); } catch { return String(d||""); } };
   const srcLabel = (s)=> s === "session" ? "من الجلسة" : s === "plan" ? "من شاشة التشخيص" : "تعديل";
 
   return (

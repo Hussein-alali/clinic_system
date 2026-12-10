@@ -25,7 +25,7 @@ function buildTelUrl(phone) {
 const CHART_COLORS = ["#7BBDE8","#3A7FB5","#BDD8E9","#7E6BD3","#3FA984","#1E4A6E","#D49044"];
 // Long Arabic date for page subtitles ("الأحد، 24 مايو").
 function todayLabelAr() {
-  try { return new Date().toLocaleDateString("ar-EG", { weekday:"long", day:"numeric", month:"long" }); }
+  try { return new Date().toLocaleDateString("ar-EG-u-nu-latn", { weekday:"long", day:"numeric", month:"long" }); }
   catch { return new Date().toISOString().slice(0,10); }
 }
 // Active branch name (settings-driven; falls back to a neutral label).
@@ -289,7 +289,7 @@ function Dashboard({ go }) {
         <StatCard label={labels.rev}   value={fmtEGP(periodRevenue)} accent="#3FA984" icon={<I.Dollar size={15}/>}/>
         <StatCard label="الإيرادات الشهرية"   value={fmtEGP(monthRevenue)} accent="#7E6BD3" icon={<I.Chart size={15}/>}/>
         <StatCard label="الأخصائيون النشطون" value={`${(DATA.therapists||[]).filter(t=>t.active!==false).length}/${(DATA.therapists||[]).length}`} accent="#D49044" icon={<I.Stethoscope size={15}/>}/>
-        <StatCard label="الجلسات المتبقية" value={remainTotal.toLocaleString()} accent="#D8665A" icon={<I.Activity size={15}/>}/>
+        <StatCard label="الجلسات المتبقية" value={remainTotal.toLocaleString("en-US")} accent="#D8665A" icon={<I.Activity size={15}/>}/>
       </div>
 
       {/* main two cols */}
@@ -438,7 +438,7 @@ function Dashboard({ go }) {
                   <div style={{fontSize:11,color:"var(--ink-500)"}} className="mono">{p.id} · {p.date}</div>
                 </div>
                 <div style={{textAlign:"right"}}>
-                  <div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {(p.amount-p.paid).toLocaleString()}</div>
+                  <div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {(p.amount-p.paid).toLocaleString("en-US")}</div>
                   <PayBadge s={p.status}/>
                 </div>
               </div>
@@ -1635,9 +1635,9 @@ function PatientTreatmentPlan({ p, t: tIn }) {
           <div className="label">سجل الإنشاء</div>
           <div style={{padding:12,border:"1px solid var(--ink-200)",borderRadius:10,fontSize:12,lineHeight:1.7,marginBottom:14}}>
             <div><span className="muted">أنشأها: </span>{t.created_by_name || "—"}
-              {t.created_at ? <span className="muted"> · {new Date(t.created_at).toLocaleDateString("ar-EG")}</span> : null}</div>
+              {t.created_at ? <span className="muted"> · {new Date(t.created_at).toLocaleDateString("ar-EG-u-nu-latn")}</span> : null}</div>
             <div><span className="muted">آخر تحديث: </span>{t.updated_by_name || "—"}
-              {t.updated_at ? <span className="muted"> · {new Date(t.updated_at).toLocaleDateString("ar-EG")}</span> : null}</div>
+              {t.updated_at ? <span className="muted"> · {new Date(t.updated_at).toLocaleDateString("ar-EG-u-nu-latn")}</span> : null}</div>
           </div>
 
           <button className="btn btn-blue" style={{width:"100%",justifyContent:"center"}} onClick={openEditor}>
@@ -2111,8 +2111,8 @@ function PatientInvoices({ p }) {
             <tr key={inv.id}>
               <td className="mono">{inv.id}</td>
               <td>{inv.date}</td>
-              <td className="mono">EGP {inv.amount.toLocaleString()}</td>
-              <td className="mono">EGP {inv.paid.toLocaleString()}</td>
+              <td className="mono">EGP {inv.amount.toLocaleString("en-US")}</td>
+              <td className="mono">EGP {inv.paid.toLocaleString("en-US")}</td>
               <td>{inv.method}</td>
               <td><PayBadge s={inv.status}/></td>
               <td><button className="btn btn-ghost btn-icon" onClick={()=>{
@@ -2432,14 +2432,14 @@ function FormAssignments({ form, setField }) {
         <Field label="الباقة" span={2} hint={activePackages.length ? "اختر من الباقات المفعّلة" : "لا توجد باقات مفعّلة — أضِفها من صفحة الباقات"}>
           <select className="input" value={form.package_id} onChange={e=>setField("package_id", e.target.value)}>
             <option value="">— بدون باقة —</option>
-            {activePackages.map(p=> <option key={p.id} value={p.id}>{p.name} — {p.sessions} جلسة · EGP {Number(p.price||0).toLocaleString()}</option>)}
+            {activePackages.map(p=> <option key={p.id} value={p.id}>{p.name} — {p.sessions} جلسة · EGP {Number(p.price||0).toLocaleString("en-US")}</option>)}
           </select>
         </Field>
       </div>
 
       <label style={{display:"flex",alignItems:"center",gap:10,marginTop:16,cursor:"pointer",fontSize:13.5}}>
         <input type="checkbox" checked={!!form.book_today} onChange={e=>setField("book_today", e.target.checked)}/>
-        <span style={{fontWeight:500}}>احجز موعدًا للمريض اليوم ({todayLabelAr ? todayLabelAr() : new Date().toLocaleDateString("ar-EG")})</span>
+        <span style={{fontWeight:500}}>احجز موعدًا للمريض اليوم ({todayLabelAr ? todayLabelAr() : new Date().toLocaleDateString("ar-EG-u-nu-latn")})</span>
       </label>
 
       {form.book_today && (
@@ -2542,7 +2542,7 @@ function FormPayment({ form, setField }) {
       <div className="h3" style={{marginBottom:14}}>الدفع</div>
       <div style={{padding:16,background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:12,marginBottom:16,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
         <div><div style={{fontWeight:600,fontSize:14}}>{pkg.name}</div><div className="muted" style={{fontSize:12}}>{pkg.sessions} جلسة</div></div>
-        <div className="mono" style={{fontSize:22,fontWeight:600}}>EGP {price.toLocaleString()}</div>
+        <div className="mono" style={{fontSize:22,fontWeight:600}}>EGP {price.toLocaleString("en-US")}</div>
       </div>
 
       <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14,marginBottom:4}}>
@@ -2561,8 +2561,8 @@ function FormPayment({ form, setField }) {
       </div>
 
       <div style={{display:"flex",gap:18,marginBottom:16,fontSize:13}}>
-        <div><span className="muted">المدفوع: </span><span className="mono" style={{fontWeight:600,color:"var(--green)"}}>EGP {paid.toLocaleString()}</span></div>
-        <div><span className="muted">المتبقي: </span><span className="mono" style={{fontWeight:600,color: remaining>0?"var(--red)":"var(--ink-500)"}}>EGP {remaining.toLocaleString()}</span></div>
+        <div><span className="muted">المدفوع: </span><span className="mono" style={{fontWeight:600,color:"var(--green)"}}>EGP {paid.toLocaleString("en-US")}</span></div>
+        <div><span className="muted">المتبقي: </span><span className="mono" style={{fontWeight:600,color: remaining>0?"var(--red)":"var(--ink-500)"}}>EGP {remaining.toLocaleString("en-US")}</span></div>
       </div>
 
       <div className="label" style={{marginBottom:8}}>طريقة الدفع</div>
@@ -3195,11 +3195,11 @@ function CalendarView({ dateOffset, setDateOffset }) {
   const parentIso   = todayIso();
   const viewIso     = offsetIso(parentIso, dateOffset || 0);
   const viewDate    = new Date(viewIso + "T00:00:00");
-  const dm          = viewDate.toLocaleDateString("ar-EG", { day: "numeric", month: "long" });
+  const dm          = viewDate.toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "long" });
   const dateLabel   = dateOffset === 0 ? `اليوم، ${dm}`
                     : dateOffset === 1 ? `غدًا، ${dm}`
                     : dateOffset === -1 ? `أمس، ${dm}`
-                    : viewDate.toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" });
+                    : viewDate.toLocaleDateString("ar-EG-u-nu-latn", { weekday: "long", day: "numeric", month: "long" });
 
   // Direct absolute-date picker: convert user's chosen date back into
   // an offset from today so the parent state stays valid.
@@ -3314,7 +3314,7 @@ function CalendarView({ dateOffset, setDateOffset }) {
       const d = new Date(weekStart); d.setDate(weekStart.getDate() + i);
       out.push({
         iso:   d.toISOString().slice(0,10),
-        label: d.toLocaleDateString("ar-EG", { weekday: "short", day: "numeric" }),
+        label: d.toLocaleDateString("ar-EG-u-nu-latn", { weekday: "short", day: "numeric" }),
       });
     }
     return out;
@@ -4121,7 +4121,7 @@ function nextAvailableLabel(doctorId) {
       .map(a => a.time));
     const free = slots.find(t => !booked.has(t));
     if (free) {
-      const lbl = i === 0 ? "اليوم" : i === 1 ? "غدًا" : d.toLocaleDateString("ar-EG", { day: "numeric", month: "short" });
+      const lbl = i === 0 ? "اليوم" : i === 1 ? "غدًا" : d.toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "short" });
       return `${lbl} ${free}`;
     }
   }
@@ -4677,7 +4677,7 @@ function DatePick({ value, onPick, schedule, patient, onGenerated }) {
   const total = new Date(y, m + 1, 0).getDate();
   const todayIso = new Date().toISOString().slice(0, 10);
   const iso = (n) => `${y}-${String(m+1).padStart(2,"0")}-${String(n).padStart(2,"0")}`;
-  const monthLabel = viewMonth.toLocaleDateString("ar-EG", { month: "long", year: "numeric" });
+  const monthLabel = viewMonth.toLocaleDateString("ar-EG-u-nu-latn", { month: "long", year: "numeric" });
   const quick = [
     { l:"اليوم", d: todayIso },
     { l:"غدًا", d: new Date(Date.now()+864e5).toISOString().slice(0,10) },
