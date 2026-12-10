@@ -56,37 +56,35 @@ function roleAllows(role, route){
 // resolved therapist_id so the filter works for real production accounts,
 // not just the demo personas.
 function myName(){ const me = window.ME; return me ? (me.match || me.name || "") : ""; }
-// The DATA.therapists row id for the logged-in therapist (by name), so we
-// can also match patients/appointments linked via therapist_id.
-function myTherapistId(){
-  const nm = myName(); if (!nm) return null;
-  const t = (DATA.therapists || []).find(x => x.name === nm);
-  return t ? t.id : null;
-}
-// The logged-in therapist's own gender ("M"/"F"), used to restrict their
-// access to same-gender patients. null when unknown (then no gender filter).
+// The logged-in therapist's own DATA.therapists row, matched by name or by the
+// signed-in account's auth_uid.
 function myTherapistRow(){
   const nm = myName();
   const uid = window.ME && window.ME.id;
   return (DATA.therapists || []).find(x =>
     (nm && x.name === nm) || (uid && x.auth_uid && x.auth_uid === uid)) || null;
 }
+// The logged-in therapist's own gender ("M"/"F"), used to restrict their
+// access to same-gender patients. null when unknown (then no gender filter).
 function myTherapistGender(){
   const t = myTherapistRow();
   return t && (t.gender === "M" || t.gender === "F") ? t.gender : null;
 }
-// A male therapist accesses only male patients, a female therapist only female
-// patients. Applied on top of the existing assignment scope. When the
-// therapist's gender isn't set, the filter is skipped (nothing changes).
+// A male therapist sees only male patients, a female therapist only female
+// patients. When the therapist's gender isn't set yet, nothing is filtered
+// (the owner is warned in Settings to set it — it's required there).
 function sameGenderPatient(p, g){ return !g || p.gender === g; }
 function scopePatients(list){
   const me = window.ME;
   if (!me || me.scope==="all" || me.scope==="reception") return list;
   const nm = myName();
   if (me.scope==="doctor")    return list.filter(p=>p.dr===nm);
+  // A therapist sees EVERY patient of their own gender — visibility is by
+  // gender, not by case assignment, so they aren't limited to patients booked
+  // specifically with them.
   if (me.scope==="therapist") {
-    const tid = myTherapistId(), g = myTherapistGender();
-    return list.filter(p=>(p.th===nm || (tid && p.therapist_id===tid)) && sameGenderPatient(p, g));
+    const g = myTherapistGender();
+    return list.filter(p=>sameGenderPatient(p, g));
   }
   return list;
 }
@@ -95,15 +93,14 @@ function scopeAppts(list){
   if (!me || me.scope==="all" || me.scope==="reception") return list;
   const nm = myName();
   if (me.scope==="doctor")    return list.filter(a=>a.dr===nm);
+  // Match the patient visibility rule: a therapist sees the appointments of
+  // every same-gender patient (not only those booked with them).
   if (me.scope==="therapist") {
-    const tid = myTherapistId(), g = myTherapistGender();
-    let out = list.filter(a=>a.th===nm || (tid && a.therapist_id===tid));
-    if (g) {
-      const byId = {};
-      (DATA.patients || []).forEach(p => { byId[p.patient_id || p.id] = p; });
-      out = out.filter(a => { const p = byId[a.patient_id || a.pid]; return p && p.gender === g; });
-    }
-    return out;
+    const g = myTherapistGender();
+    if (!g) return list;
+    const byId = {};
+    (DATA.patients || []).forEach(p => { byId[p.patient_id || p.id] = p; });
+    return list.filter(a => { const p = byId[a.patient_id || a.pid]; return p && p.gender === g; });
   }
   return list;
 }
