@@ -1137,7 +1137,7 @@ function SessionHistoryList() {
 function SessionTimeline({ mini, p, filter }) {
   window.useDataVersion && window.useDataVersion();
   const [notesModal, setNotesModal] = React.useState(null);
-  const [diagModal, setDiagModal]   = React.useState(null); // session row → show patient's diagnosis history
+  const [diagModal, setDiagModal]   = React.useState(null); // { s, tab } → open patient file on a given tab
   // Only admins and the owning therapist may delete a session (the sessions
   // RLS policy enforces "own" server-side; the button is hidden for roles
   // that never pass it).
@@ -1222,7 +1222,8 @@ function SessionTimeline({ mini, p, filter }) {
           </div>
           <div style={{textAlign:"right",display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap"}}>
             <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>setNotesModal(s)}>عرض الملاحظات</button>
-            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal(s)} title="تشخيصات المريض السابقة"><I.Clipboard size={12}/> التشخيص</button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal({s,tab:"diag"})} title="تشخيصات المريض السابقة"><I.Clipboard size={12}/> التشخيص</button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal({s,tab:"files"})} title="مرفقات المريض"><I.Image size={12}/> ملحقات</button>
             {canDelete && (
               <button className="btn btn-ghost btn-icon" title="حذف الجلسة" onClick={()=>onDeleteSession(s)}><I.Trash size={13}/></button>
             )}
@@ -1267,10 +1268,11 @@ function SessionTimeline({ mini, p, filter }) {
           </Modal>
         );
       })()}
-      {diagModal && window.PatientFileModal && (
+      {diagModal && diagModal.s && window.PatientFileModal && (
         <window.PatientFileModal
-          pid={diagModal.patient_id || (p && (p.patient_id || p.id))}
-          name={diagModal.patient || (p && p.name) || ""}
+          pid={diagModal.s.patient_id || (p && (p.patient_id || p.id))}
+          name={diagModal.s.patient || (p && p.name) || ""}
+          initialTab={diagModal.tab || "diag"}
           onClose={()=>setDiagModal(null)}/>
       )}
     </div>
