@@ -718,13 +718,39 @@ function SessionDetail({ s, elapsed, update, onEnd, onTogglePause }){
   );
 }
 
+// Thumbnail for one attachment in PatientFileModal. Resolves a short-lived
+// signed URL (private bucket) for images; non-images show a kind label.
+function PatientFileThumb({ f, isImg }){
+  const [url, setUrl] = React.useState("");
+  React.useEffect(() => {
+    let alive = true;
+    if (!isImg) { setUrl(""); return; }
+    (async () => {
+      try { const u = window.getPatientFileUrl ? await window.getPatientFileUrl(f) : (f.file_url || ""); if (alive) setUrl(u || ""); }
+      catch { if (alive) setUrl(""); }
+    })();
+    return () => { alive = false; };
+  }, [f.file_id, f.storage_path, f.file_url, isImg]);
+  const label = isImg ? "صورة" : (/\.pdf$/i.test(f.file_name||f.original_name||"") ? "PDF" : "مستند");
+  return (
+    <div className="ph" style={{height:110,borderRadius:0,borderBottom:"1px solid var(--blue-100)",padding:0,overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",background:"var(--ink-50)"}}>
+      {isImg && url
+        ? <img src={url} alt={f.file_name||""} style={{width:"100%",height:"100%",objectFit:"cover"}}/>
+        : <span style={{fontSize:12,color:"var(--ink-500)"}}>{label}</span>}
+    </div>
+  );
+}
+
 // ── PatientFileModal — the patient's clinical file during a session ──
-// Read-only: the saved diagnoses (شاشة «التشخيص» → physio_sessions, with the
-// body-diagram markers) and the patient's previous completed sessions. Lets
-// the therapist review history without leaving the running session.
-function PatientFileModal({ pid, name, onClose }){
-  const [tab, setTab] = React.useState("diag");
+// Read-only: the patient's basic/registration info (including everything
+// entered via Import), the saved diagnoses (شاشة «التشخيص» → physio_sessions,
+// with body-diagram markers), the previous completed sessions, and the
+// patient's attachments (images/documents). Lets the therapist review the
+// full file without leaving the running session.
+function PatientFileModal({ pid, name, onClose, initialTab }){
+  const [tab, setTab] = React.useState(initialTab || "info");
   const [diags, setDiags] = React.useState(null); // null = loading
+  const [files, setFiles] = React.useState(null); // null = loading
   React.useEffect(() => {
     let alive = true;
     (async () => {
@@ -734,6 +760,19 @@ function PatientFileModal({ pid, name, onClose }){
     })();
     return () => { alive = false; };
   }, [pid]);
+  // Attachments — the patient's uploaded files (incl. those added in Import).
+  React.useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!pid || !window.listPatientFiles) { if (alive) setFiles([]); return; }
+      try { const rows = await window.listPatientFiles(pid); if (alive) setFiles(Array.isArray(rows) ? rows : []); }
+      catch (e) { console.warn("load patient files failed", e); if (alive) setFiles([]); }
+    })();
+    return () => { alive = false; };
+  }, [pid]);
+
+  // The live patient record (carries every field, Import included).
+  const patient = (DATA.patients || []).find(x => (x.patient_id || x.id) === pid) || {};
 
   // Previous completed sessions for this patient, newest first.
   const prevSessions = (DATA.sessions || [])
@@ -747,17 +786,92 @@ function PatientFileModal({ pid, name, onClose }){
   };
   const fieldRows = (d) => (window.diagnosisFieldRows ? window.diagnosisFieldRows(d) : []);
 
+  // Patient-info rows (label, value) — skip empties / placeholders.
+  const infoRows = (() => {
+    const p = patient, rows = [];
+    const push = (label, val) => { const v = (val===0?"0":val); if (v!==undefined && v!==null && String(v).trim()!=="" && String(v).trim()!=="—") rows.push([label, String(v).trim()]); };
+    push("الاسم", p.name || name);
+    push("رقم الهاتف", p.phone);
+    push("واتساب", p.whatsapp);
+    push("البريد الإلكتروني", p.email);
+    push("الجنس", p.gender==="F"?"أنثى":p.gender==="M"?"ذكر":"");
+    push("العمر", p.age);
+    push("تاريخ الميلاد", p.date_of_birth || p.dob);
+    push("العنوان", p.address);
+    push("رقم الملف الطبي", p.medical_file_no);
+    push("الرقم القومي", p.national_id);
+    push("المهنة", p.occupation || p.job);
+    push("الطبيب", p.dr);
+    push("الأخصائي", p.th);
+    push("التشخيص", p.diag || p.diagnosis);
+    push("الحالة", p.status);
+    push("المصدر", p.source);
+    push("تاريخ التسجيل", p.registered);
+    push("التاريخ الطبي", p.medical_history);
+    push("الحساسية", p.allergies);
+    push("الأدوية", p.medications);
+    push("التأمين", p.insurance_info);
+    push("جهة الطوارئ", p.emergency_name);
+    push("هاتف الطوارئ", p.emergency_phone);
+    push("ملاحظات", p.notes);
+    return rows;
+  })();
+
+  const mimeOf = (f) => (f.mime_type || f.file_type || "").toLowerCase();
+  const isImg = (f) => mimeOf(f).startsWith("image/") || /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.file_name || f.original_name || "");
+  async function openFile(f) {
+    try {
+      const url = window.getPatientFileUrl ? await window.getPatientFileUrl(f) : (f.file_url || "");
+      if (url) window.open(url, "_blank");
+      else if (window.showToast) window.showToast("لا يوجد ملف متاح للعرض", "error");
+    } catch { if (window.showToast) window.showToast("تعذّر فتح الملف", "error"); }
+  }
+
   return (
-    <Modal open onClose={onClose} title={`سجل المريض — ${name || ""}`} width={680}
+    <Modal open onClose={onClose} title={`سجل المريض — ${name || patient.name || ""}`} width={680}
       footer={<button className="btn btn-secondary" onClick={onClose}>إغلاق</button>}>
-      <div style={{display:"flex",gap:6,marginBottom:14}}>
+      <div style={{display:"flex",gap:6,marginBottom:14,flexWrap:"wrap"}}>
+        <button className={"btn "+(tab==="info"?"btn-blue":"btn-secondary")} style={{fontSize:12.5,padding:"6px 12px"}} onClick={()=>setTab("info")}>
+          معلومات المريض
+        </button>
         <button className={"btn "+(tab==="diag"?"btn-blue":"btn-secondary")} style={{fontSize:12.5,padding:"6px 12px"}} onClick={()=>setTab("diag")}>
           التشخيصات{Array.isArray(diags)?` (${diags.length})`:""}
         </button>
         <button className={"btn "+(tab==="sess"?"btn-blue":"btn-secondary")} style={{fontSize:12.5,padding:"6px 12px"}} onClick={()=>setTab("sess")}>
           الجلسات السابقة ({prevSessions.length})
         </button>
+        <button className={"btn "+(tab==="files"?"btn-blue":"btn-secondary")} style={{fontSize:12.5,padding:"6px 12px"}} onClick={()=>setTab("files")}>
+          المرفقات{Array.isArray(files)?` (${files.length})`:""}
+        </button>
       </div>
+
+      {tab === "info" && (
+        infoRows.length === 0
+          ? <div className="muted" style={{fontSize:13,padding:8}}>لا توجد بيانات مسجّلة لهذا المريض.</div>
+          : <div style={{display:"flex",flexDirection:"column",gap:6,maxHeight:460,overflowY:"auto"}}>
+              {infoRows.map(([label,val],i)=>(
+                <div key={i} style={{display:"flex",gap:10,alignItems:"flex-start",flexDirection:"row-reverse",borderBottom:"1px solid var(--ink-100)",paddingBottom:6}}>
+                  <div style={{minWidth:130,fontSize:12,fontWeight:600,color:"var(--ink-500)",textAlign:"right"}}>{label}</div>
+                  <div style={{flex:1,fontSize:12.5,color:"var(--ink-900)",textAlign:"right",whiteSpace:"pre-wrap"}}>{val}</div>
+                </div>
+              ))}
+            </div>
+      )}
+
+      {tab === "files" && (
+        files === null
+          ? <div className="muted" style={{fontSize:13,padding:8}}>جارٍ التحميل…</div>
+          : files.length === 0
+            ? <div className="muted" style={{fontSize:13,padding:8}}>لا توجد مرفقات لهذا المريض.</div>
+            : <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:10,maxHeight:460,overflowY:"auto"}}>
+                {files.map((f,i)=>(
+                  <div key={f.file_id||i} className="card" style={{padding:0,overflow:"hidden",cursor:"pointer"}} onClick={()=>openFile(f)} title={f.original_name||f.file_name||"ملف"}>
+                    <PatientFileThumb f={f} isImg={isImg(f)}/>
+                    <div style={{padding:"8px 10px",fontSize:11.5,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{f.original_name||f.file_name||"ملف"}</div>
+                  </div>
+                ))}
+              </div>
+      )}
 
       {tab === "diag" && (
         diags === null

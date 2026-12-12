@@ -901,6 +901,9 @@ const DATA_TABLES = {
   expenses:   { key: "expenses",   pk: "expense_id",  ls: "kinetic.expenses",
                 cols: ["expense_id","amount","item","category","method","notes","date",
                        "created_by","created_by_name","status","created_at"] },
+  manualIncome: { key: "manual_income", pk: "income_id", ls: "kinetic.manual_income",
+                cols: ["income_id","date","item","method","amount","patient_id",
+                       "created_by","created_by_name","status","created_at"] },
   campaigns:  { key: "campaigns",  pk: "id",          ls: "kinetic.campaigns",
                 cols: ["id","name","audience","sent","read","replied","status","template","schedule","best"] },
   treatmentMethods: { key: "treatment_methods", pk: "method_id", ls: "kinetic.tx_methods",
@@ -1143,6 +1146,16 @@ function normalizeDomainData(D) {
   D.expenses = (D.expenses || []).map(e => ({
     ...e,
     id: e.expense_id ?? e.id,
+    amount: Number(e.amount) || 0,
+    item: e.item ?? "",
+    method: e.method ?? "—",
+    date: e.date ?? String(e.created_at || "").slice(0, 10),
+    created_by_name: e.created_by_name ?? "—",
+    status: e.status ?? "active",
+  }));
+  D.manualIncome = (D.manualIncome || []).map(e => ({
+    ...e,
+    id: e.income_id ?? e.id,
     amount: Number(e.amount) || 0,
     item: e.item ?? "",
     method: e.method ?? "—",
@@ -1450,11 +1463,56 @@ async function recordQuickPayment(input) {
   }
 }
 
+// Record a FREE-AMOUNT payment — not tied to any invoice / package / price.
+// The cashier (reception / doctor / owner) enters whatever amount is being
+// collected. Writes one row to the `payments` receipts table; it does NOT
+// touch invoices/subscriptions and does NOT feed the (manual) financial
+// reports. input: { patient_id, amount, method, reference, transaction_id, notes }
+async function recordFreePayment(input) {
+  const patientId = input && input.patient_id;
+  const amount = Number(input && input.amount);
+  const method = input && input.method;
+  if (!patientId) return { ok: false, error: "لم يتم اختيار المريض" };
+  if (!(amount > 0)) return { ok: false, error: "أدخل مبلغًا أكبر من صفر" };
+  if (!method) return { ok: false, error: "اختر طريقة الدفع" };
+
+  const me = window.ME || {};
+  const cashierId = me.staff_id || me.id || me.email || null;
+  const cashierName = me.name || me.email || "غير معروف";
+  const payment_id = __paymentId();
+  const receipt_no = __receiptNo();
+  const row = {
+    payment_id, patient_id: patientId,
+    cashier_id: cashierId, cashier_name: cashierName,
+    amount, method,
+    reference: (input.reference || "").trim() || null,
+    transaction_id: (input.transaction_id || "").trim() || null,
+    notes: (input.notes || "").trim() || null,
+    receipt_no, allocations: [],
+    status: "completed",
+    created_at: new Date().toISOString(),
+  };
+
+  if (sb) {
+    const { error } = await sb.from("payments").insert(row);
+    if (error) {
+      console.warn("free payment insert failed", error.message || error);
+      return { ok: false, error: error.message || "تعذّر تسجيل الدفع" };
+    }
+    await hydrateDomainTables().catch(()=>{});
+    return { ok: true, payment_id, receipt_no, amount };
+  }
+  // Offline / demo fallback.
+  try { await upsertRow("paymentHistory", row); } catch (e) { return { ok: false, error: e.message || String(e) }; }
+  return { ok: true, payment_id, receipt_no, amount };
+}
+
 const QuickPay = {
   searchPatients:      searchPatientsFor,
   loadFinancials:      loadPatientFinancials,
   loadHistory:         loadPaymentHistory,
   recordPayment:       recordQuickPayment,
+  recordFreePayment:   recordFreePayment,
 };
 
 // ══════════════════════════════════════════════════════════════

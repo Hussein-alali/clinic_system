@@ -661,9 +661,11 @@ function Patients({ go }) {
                   <div className="mono">{p.remain} Sessions</div>
                 </div>
               </div>
-              <div style={{marginTop:12,display:"flex"}}>
-                <WaReminderButton patient={p} style={{width:"100%",justifyContent:"center"}}/>
-              </div>
+              {(window.ME && window.ME.scope) !== "therapist" && (
+                <div style={{marginTop:12,display:"flex"}}>
+                  <WaReminderButton patient={p} style={{width:"100%",justifyContent:"center"}}/>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -716,11 +718,13 @@ function PatientEditModal({ patient, onClose, onSaved }) {
   const isReception   = role === "موظف استقبال";
   const isDoctor      = role === "طبيب";
   const isTherapist   = role === "الأخصائي";
-  // Role-based edit permissions per PRD §8.
+  // Role-based edit permissions. Reception, doctor and owner may edit all
+  // patient info; the therapist is strictly read-only (no edit, no delete).
+  const canAll = isAdmin || isReception || isDoctor;
   const canEdit = {
-    demographics: isAdmin || isReception,       // name, phone, id, contact, address
-    medical:      isAdmin || isDoctor,          // diagnosis, allergies, meds, history, insurance
-    therapy:      isAdmin || isDoctor || isTherapist, // therapist assignment, notes, status
+    demographics: canAll,   // name, phone, id, contact, address
+    medical:      canAll,   // diagnosis, allergies, meds, history, insurance
+    therapy:      canAll,   // therapist/doctor assignment, notes, status
   };
 
   const pid = patient.patient_id || patient.id;
@@ -1099,7 +1103,9 @@ function normalizePatientForForm(p) {
 // enforcement. Every staff role can edit at least one section; the modal
 // itself disables the individual fields a given role may not touch.
 function canEditPatient(role) {
-  return ["مدير", "موظف استقبال", "طبيب", "الأخصائي"].includes(role);
+  // Therapists are read-only on patient data — no edit, no delete. Reception,
+  // doctor and owner (admin) may edit patient info.
+  return ["مدير", "موظف استقبال", "طبيب"].includes(role);
 }
 
 // ── PatientDetail ──────────────────────────────────────────────
@@ -1110,6 +1116,9 @@ function PatientDetail({ p: pIn, onBack, go }) {
   // Patients-list copy at line ~668 is unreachable from the detail view).
   const [editOpen, setEditOpen] = React.useState(false);
   const mayEdit = canEditPatient((window.ME && window.ME.role) || "");
+  // Therapist account is read-only and cannot contact, book, cancel, or see
+  // invoices — only review the patient's clinical info.
+  const isTherapist = (window.ME && window.ME.scope) === "therapist";
   // Resolve the live record from DATA so edits (therapist, profile, …) reflect
   // across every section immediately; fall back to the passed snapshot.
   const pid = pIn.patient_id || pIn.id;
@@ -1159,11 +1168,11 @@ function PatientDetail({ p: pIn, onBack, go }) {
               </div>
             </div>
             <div style={{display:"flex",gap:8,position:"relative",flexWrap:"wrap"}}>
-              <button className="btn btn-secondary" onClick={()=>window.open(buildTelUrl(p.phone))}><I.Phone size={13}/> اتصال</button>
-              <button className="btn btn-secondary" onClick={()=>window.open(buildWhatsAppUrl(p.phone, `مرحبًا+${p.name}`),"_blank")}><I.WhatsApp size={13}/> واتساب</button>
-              <WaReminderButton patient={p}/>
-              <button className="btn btn-secondary" onClick={()=>setSchedOpen(true)}><I.Calendar size={13}/> الجدول الثابت</button>
-              <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={13}/> حجز</button>
+              {!isTherapist && <button className="btn btn-secondary" onClick={()=>window.open(buildTelUrl(p.phone))}><I.Phone size={13}/> اتصال</button>}
+              {!isTherapist && <button className="btn btn-secondary" onClick={()=>window.open(buildWhatsAppUrl(p.phone, `مرحبًا+${p.name}`),"_blank")}><I.WhatsApp size={13}/> واتساب</button>}
+              {!isTherapist && <WaReminderButton patient={p}/>}
+              {!isTherapist && <button className="btn btn-secondary" onClick={()=>setSchedOpen(true)}><I.Calendar size={13}/> الجدول الثابت</button>}
+              {!isTherapist && <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={13}/> حجز</button>}
               <RowMenu size={15} items={[
                 ...(mayEdit ? [{ label:"تعديل", icon:<I.Edit size={13}/>, onClick:()=>setEditOpen(true) }] : []),
                 { label:"طباعة الملف", icon:<I.Print size={13}/>, onClick:()=>window.print() },
@@ -1173,15 +1182,15 @@ function PatientDetail({ p: pIn, onBack, go }) {
                   const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`${p.id}.csv`;a.click();URL.revokeObjectURL(url);
                   if(window.showToast)window.showToast("تم تصدير الملف","success");
                 }},
-                { label:"إرسال واتساب", icon:<I.WhatsApp size={13}/>, onClick:()=>window.open(buildWhatsAppUrl(p.phone, `مرحبًا+${p.name}`),"_blank") },
-                { label:"حذف المريض", icon:<I.X size={13}/>, danger:true, onClick:async ()=>{
+                ...(!isTherapist ? [{ label:"إرسال واتساب", icon:<I.WhatsApp size={13}/>, onClick:()=>window.open(buildWhatsAppUrl(p.phone, `مرحبًا+${p.name}`),"_blank") }] : []),
+                ...(mayEdit ? [{ label:"حذف المريض", icon:<I.X size={13}/>, danger:true, onClick:async ()=>{
                   if (!window.confirm(`حذف ملف ${p.name}؟ لا يمكن التراجع.`)) return;
                   try {
                     if (window.KineticData) await window.KineticData.remove("patients", p.patient_id || p.id);
                     if (window.showToast) window.showToast("تم حذف المريض","success");
                     onBack && onBack();
                   } catch (e) { console.warn("delete patient failed", e); if (window.showToast) window.showToast("تعذّر الحذف","error"); }
-                }},
+                }} ] : []),
               ]}/>
             </div>
           </div>
@@ -1189,7 +1198,7 @@ function PatientDetail({ p: pIn, onBack, go }) {
           {/* tabs */}
           <div className="card" style={{padding:0,overflow:"hidden"}}>
             <div className="stepper" style={{borderBottom:"1px solid var(--ink-200)",padding:"0 18px",gap:4}}>
-              {["نظرة عامة","السجل","التشخيص","الجلسات","الملفات","الفواتير"].map(t=>(
+              {["نظرة عامة","السجل","التشخيص","الجلسات","الملفات"].concat(isTherapist?[]:["الفواتير"]).map(t=>(
                 <button key={t} onClick={()=>setTab(t)} style={{
                   border:"none",background:"transparent",padding:"14px 12px",
                   fontSize:13,fontWeight:500,whiteSpace:"nowrap",flexShrink:0,

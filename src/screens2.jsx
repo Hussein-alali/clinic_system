@@ -1137,7 +1137,7 @@ function SessionHistoryList() {
 function SessionTimeline({ mini, p, filter }) {
   window.useDataVersion && window.useDataVersion();
   const [notesModal, setNotesModal] = React.useState(null);
-  const [diagModal, setDiagModal]   = React.useState(null); // session row → show patient's diagnosis history
+  const [diagModal, setDiagModal]   = React.useState(null); // { s, tab } → open patient file on a given tab
   // Only admins and the owning therapist may delete a session (the sessions
   // RLS policy enforces "own" server-side; the button is hidden for roles
   // that never pass it).
@@ -1222,7 +1222,8 @@ function SessionTimeline({ mini, p, filter }) {
           </div>
           <div style={{textAlign:"right",display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap"}}>
             <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>setNotesModal(s)}>عرض الملاحظات</button>
-            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal(s)} title="تشخيصات المريض السابقة"><I.Clipboard size={12}/> التشخيص</button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal({s,tab:"diag"})} title="تشخيصات المريض السابقة"><I.Clipboard size={12}/> التشخيص</button>
+            <button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>setDiagModal({s,tab:"files"})} title="مرفقات المريض"><I.Image size={12}/> ملحقات</button>
             {canDelete && (
               <button className="btn btn-ghost btn-icon" title="حذف الجلسة" onClick={()=>onDeleteSession(s)}><I.Trash size={13}/></button>
             )}
@@ -1267,10 +1268,11 @@ function SessionTimeline({ mini, p, filter }) {
           </Modal>
         );
       })()}
-      {diagModal && window.PatientFileModal && (
+      {diagModal && diagModal.s && window.PatientFileModal && (
         <window.PatientFileModal
-          pid={diagModal.patient_id || (p && (p.patient_id || p.id))}
-          name={diagModal.patient || (p && p.name) || ""}
+          pid={diagModal.s.patient_id || (p && (p.patient_id || p.id))}
+          name={diagModal.s.patient || (p && p.name) || ""}
+          initialTab={diagModal.tab || "diag"}
           onClose={()=>setDiagModal(null)}/>
       )}
     </div>
@@ -2007,6 +2009,9 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
   const [picks, setPicks] = React.useState({});
 
   // ── Payment details ───────────────────────────────────────
+  // Free amount — not tied to any package/invoice/price. The cashier types
+  // whatever is being collected.
+  const [amount, setAmt] = React.useState("");
   const [method, setMethod] = React.useState("");
   const [reference, setReference] = React.useState("");
   const [txId, setTxId] = React.useState("");
@@ -2034,24 +2039,17 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
     return () => { cancelled = true; clearTimeout(t); };
   }, [query, patient]);
 
-  async function pickPatient(p) {
+  // Free payment: selecting a patient no longer loads invoices/packages —
+  // the amount is entered by hand.
+  function pickPatient(p) {
     setPatient(p);
     setResults([]);
-    setLoading(true);
     setError("");
-    try {
-      const f = await window.QuickPay.loadFinancials(p.patient_id || p.id);
-      setFin(f);
-    } catch (e) {
-      console.warn("load financials failed", e);
-      setError("تعذّر تحميل البيانات المالية");
-    } finally { setLoading(false); }
   }
 
   function clearPatient() {
     setPatient(null);
-    setFin({ appointments: [], invoices: [], subscriptions: [] });
-    setPicks({});
+    setAmt("");
     setError("");
   }
 
@@ -2087,15 +2085,9 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
     });
   }
 
-  // ── Derived: totals + validation ──────────────────────────
-  const selected = Object.values(picks);
-  const total = selected.reduce((s, a) => s + (Number(a.amount) || 0), 0);
-  const hasOverpay = selected.some(a => (Number(a.amount) || 0) > a.max + 0.001);
-  const hasZero    = selected.some(a => !(Number(a.amount) > 0));
-  const readyToConfirm = patient && selected.length > 0 && method && !hasOverpay && !hasZero;
-
-  const anyFinancialItems =
-    fin.appointments.length + fin.invoices.length + fin.subscriptions.length > 0;
+  // ── Derived: total + validation ───────────────────────────
+  const total = Number(amount) || 0;
+  const readyToConfirm = patient && total > 0 && method;
 
   // ── Submit ────────────────────────────────────────────────
   async function confirmPayment() {
@@ -2108,17 +2100,15 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
     setSaving(true);
     setError("");
     try {
-      const allocations = selected.map(a => ({
-        type: a.type, id: a.id, amount: Number(a.amount),
-      }));
-      const res = await window.QuickPay.recordPayment({
+      const fn = (window.QuickPay && window.QuickPay.recordFreePayment) || null;
+      const res = fn ? await fn({
         patient_id: patient.patient_id || patient.id,
+        amount: total,
         method,
         reference: reference.trim(),
         transaction_id: txId.trim(),
         notes: notes.trim(),
-        allocations,
-      });
+      }) : { ok: false, error: "دالة الدفع غير متاحة" };
       if (!res.ok) { setError(res.error || "تعذّر تسجيل الدفع"); setSaving(false); return; }
       // Snapshot everything needed for the receipt BEFORE state resets.
       setReceipt({
@@ -2129,7 +2119,7 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
         reference: reference.trim(),
         transaction_id: txId.trim(),
         notes: notes.trim(),
-        allocations: selected.map(a => ({ ...a })),
+        allocations: [{ type: "free", label: "دفعة", amount: total }],
         patient: {
           id: patient.patient_id || patient.id,
           name: patient.name,
@@ -2168,15 +2158,6 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
         </>}>
         <div style={{display:"flex",flexDirection:"column",gap:12}}>
           <QpSummaryRow label="المريض" value={patient.name} sub={patient.patient_id || patient.id}/>
-          <div className="card" style={{padding:12,background:"var(--ink-50)"}}>
-            <div className="muted" style={{fontSize:11,marginBottom:6,letterSpacing:".05em",textTransform:"uppercase"}}>العناصر المحددة</div>
-            {selected.map(a => (
-              <div key={qpSelKey(a.type, a.id)} style={{display:"flex",justifyContent:"space-between",fontSize:12.5,padding:"4px 0"}}>
-                <span>{a.label}</span>
-                <span className="mono">EGP {Number(a.amount).toLocaleString("en-US")}</span>
-              </div>
-            ))}
-          </div>
           <QpSummaryRow label="طريقة الدفع" value={qpMethodLabel(method)}/>
           {(reference || txId) && (
             <QpSummaryRow label="رقم مرجعي" value={reference || txId}/>
@@ -2213,80 +2194,38 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
       {patient && (
         <div style={{display:"flex",flexDirection:"column",gap:16}}>
           <QpPatientChip patient={patient} onClear={clearPatient}/>
-          {loading && (
-            <div className="muted" style={{padding:"24px 0",textAlign:"center",fontSize:13}}>
-              <span className="spin" style={{display:"inline-block",width:16,height:16,border:"2px solid var(--ink-200)",borderTopColor:"var(--blue-500)",borderRadius:"50%",marginInlineEnd:8,verticalAlign:"middle"}}/>
-              جارٍ تحميل الرصيد المالي…
+
+          {/* Free amount — the cashier types whatever is being collected. */}
+          <div>
+            <div className="label" style={{marginBottom:6}}>المبلغ المحصَّل (ج.م)</div>
+            <input className="input mono" type="number" min="0" step="1" inputMode="decimal"
+              style={{height:48,fontSize:20,fontWeight:700}}
+              placeholder="0" value={amount}
+              onChange={e=>setAmt(e.target.value===""?"":Math.max(0, Number(e.target.value)||0))}
+              autoFocus/>
+            <div className="muted" style={{fontSize:11.5,marginTop:6}}>المبلغ حر — غير مرتبط بباقة أو فاتورة.</div>
+          </div>
+
+          <QpPaymentDetails
+            method={method} setMethod={setMethod}
+            reference={reference} setReference={setReference}
+            txId={txId} setTxId={setTxId}
+            notes={notes} setNotes={setNotes}
+          />
+
+          <div style={{
+            display:"flex",alignItems:"center",justifyContent:"space-between",
+            padding:"12px 14px",background:"var(--blue-50)",
+            border:"1px solid var(--blue-100)",borderRadius:12
+          }}>
+            <div>
+              <div className="muted" style={{fontSize:11.5,letterSpacing:".05em",textTransform:"uppercase"}}>الإجمالي</div>
+              <div className="mono" style={{fontSize:22,fontWeight:700,color:"var(--blue-900)"}}>EGP {total.toLocaleString("en-US")}</div>
             </div>
-          )}
-          {!loading && !anyFinancialItems && (
-            <EmptyState icon={<I.Check size={22}/>} title="لا مستحقات على المريض"
-              body="لا مواعيد أو فواتير أو اشتراكات بها رصيد متبقٍ."/>
-          )}
-          {!loading && anyFinancialItems && (
-            <>
-              <QpItemsSection
-                title="مواعيد غير مدفوعة" icon={<I.Calendar size={14}/>}
-                items={fin.appointments.map(a => ({
-                  key: a.booking_id || a.id,
-                  primary: `${a.type || "جلسة"} — ${a.date || "—"} ${a.time || ""}`.trim(),
-                  secondary: `${a.dr || a.doctor_name || ""} ${a.th ? "· " + a.th : ""}`.trim() || "موعد",
-                  remaining: a.remaining, badge: "b-amber",
-                }))}
-                type="appointment" picks={picks} toggle={toggle} setAmount={setAmount}
-              />
-              <QpItemsSection
-                title="فواتير غير مدفوعة" icon={<I.FileText size={14}/>}
-                items={fin.invoices.map(v => ({
-                  key: v.invoice_id || v.id,
-                  primary: `فاتورة ${v.invoice_id || v.id}`,
-                  secondary: `إجمالي EGP ${Number(v.amount||0).toLocaleString("en-US")} · مدفوع EGP ${Number(v.paid||0).toLocaleString("en-US")}`,
-                  remaining: v.remaining, badge: "b-blue",
-                }))}
-                type="invoice" picks={picks} toggle={toggle} setAmount={setAmount}
-              />
-              <QpItemsSection
-                title="اشتراكات وباقات" icon={<I.Package size={14}/>}
-                items={fin.subscriptions.map(s => {
-                  const remainingSessions = Math.max(0, (s.total_sessions||0) - (s.used_sessions||0));
-                  return {
-                    key: s.subscription_id || s.id,
-                    primary: s.package_name || "باقة",
-                    secondary: `${s.used_sessions||0}/${s.total_sessions||0} جلسات · متبقٍ ${remainingSessions}` +
-                               (s.expires_at ? ` · تنتهي ${s.expires_at}` : ""),
-                    remaining: s.remaining, badge: "b-violet",
-                    disabled: s.remaining <= 0,
-                  };
-                })}
-                type="subscription" picks={picks} toggle={toggle} setAmount={setAmount}
-              />
+            {!(total>0) && <div style={{color:"var(--red)",fontSize:12}}>أدخل مبلغًا أكبر من صفر</div>}
+          </div>
 
-              <QpPaymentDetails
-                method={method} setMethod={setMethod}
-                reference={reference} setReference={setReference}
-                txId={txId} setTxId={setTxId}
-                notes={notes} setNotes={setNotes}
-              />
-
-              <div style={{
-                display:"flex",alignItems:"center",justifyContent:"space-between",
-                padding:"12px 14px",background:"var(--blue-50)",
-                border:"1px solid var(--blue-100)",borderRadius:12
-              }}>
-                <div>
-                  <div className="muted" style={{fontSize:11.5,letterSpacing:".05em",textTransform:"uppercase"}}>الإجمالي المستحق</div>
-                  <div className="mono" style={{fontSize:22,fontWeight:700,color:"var(--blue-900)"}}>EGP {total.toLocaleString("en-US")}</div>
-                </div>
-                <div style={{textAlign:"right",fontSize:12,color:"var(--ink-500)"}}>
-                  {selected.length} عنصر محدد
-                  {hasOverpay && <div style={{color:"var(--red)",marginTop:4}}>مبلغ يتجاوز المتبقي</div>}
-                  {!hasOverpay && hasZero && <div style={{color:"var(--red)",marginTop:4}}>أدخل مبلغًا أكبر من صفر</div>}
-                </div>
-              </div>
-
-              {error && <div style={{fontSize:12,color:"var(--red)"}}>{error}</div>}
-            </>
-          )}
+          {error && <div style={{fontSize:12,color:"var(--red)"}}>{error}</div>}
         </div>
       )}
     </Modal>
@@ -2298,7 +2237,7 @@ function QpPatientSearch({ query, setQuery, results, searching, onPick }) {
   return (
     <div>
       <div className="muted" style={{fontSize:12.5,marginBottom:10,padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:8}}>
-        ابحث عن المريض بالاسم، رقم الهاتف، أو رقم الملف — ثم اختره لعرض المستحقات.
+        ابحث عن المريض بالاسم، رقم الهاتف، أو رقم الملف — ثم اختره لتسجيل الدفع.
       </div>
       <div style={{position:"relative",marginBottom:12}}>
         <I.Search size={15} style={{position:"absolute",insetInlineStart:12,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
@@ -3136,12 +3075,37 @@ function finProviderList(patientById) {
 }
 // Money actually collected in [from,to] — real payment transactions when
 // available, otherwise the paid amount on invoices dated in range.
+// Income (واردات) is fully MANUAL — the finance person records every income
+// entry by hand (table: manual_income). Reports never auto-derive income from
+// sessions/packages/payments.
 function finIncomeInRange(from, to) {
-  const hist = (DATA.paymentHistory || []).filter(p => reportInRange(p.date || p.created_at, from, to));
-  if (hist.length) return hist.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  return (DATA.payments || [])
-    .filter(v => reportInRange(v.date || v.created_at, from, to))
-    .reduce((s, v) => s + (Number(v.paid) || 0), 0);
+  return (DATA.manualIncome || [])
+    .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
+    .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+}
+// Columns for the manual-income table — date / source / method / by / amount.
+function finIncomeColumns() {
+  return [
+    { key: "date", label: "التاريخ", type: "date", width: 12 },
+    { key: "item", label: "المصدر / البيان", type: "text", width: 30 },
+    { key: "method", label: "طريقة الدفع", type: "text", width: 14 },
+    { key: "by", label: "بواسطة", type: "text", width: 16 },
+    { key: "amount", label: "المبلغ", type: "currency", total: true, width: 14 },
+  ];
+}
+// Manual income rows recorded in [from,to], newest first.
+function finIncomeRows(from, to) {
+  return (DATA.manualIncome || [])
+    .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
+    .map(e => ({
+      id: e.id || e.income_id,
+      date: String(e.date || e.created_at || "").slice(0, 10),
+      item: e.item || "—",
+      method: e.method || "—",
+      by: e.created_by_name || "—",
+      amount: Number(e.amount) || 0,
+    }))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 // Expenses (مصروفات) recorded in [from,to].
 function finExpensesInRange(from, to) {
@@ -3283,6 +3247,61 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
         <window.ExpenseModal
           expense={{ expense_id: editExp.id, amount: editExp.amount, item: editExp.item, method: editExp.method, date: editExp.date }}
           onClose={() => setEditExp(null)} onSaved={() => setEditExp(null)} />
+      )}
+    </div>
+  );
+}
+
+// Shared card: the period's MANUAL income (واردات) as a table (date / source /
+// method / by / amount) with Excel export, an "add income" button, and per-row
+// edit + delete. Income is fully manual — nothing feeds it automatically.
+function IncomeReportCard({ from, to, fileBase, titleAr, filterSummary }) {
+  const [page, setPage] = React.useState(1);
+  const [editInc, setEditInc] = React.useState(null);
+  const [addOpen, setAddOpen] = React.useState(false);
+  const [busyId, setBusyId] = React.useState("");
+  React.useEffect(() => { setPage(1); }, [from, to]);
+  const rows = React.useMemo(() => finIncomeRows(from, to), [from, to, DATA.manualIncome]);
+  const columns = finIncomeColumns();
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  function doExport() {
+    const ok = exportReportExcel({
+      filename: `${fileBase}-واردات.xlsx`, sheetName: "الواردات",
+      title: `${titleAr} — الواردات`, filters: filterSummary || [], columns, rows,
+    });
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} واردًا إلى Excel`, "success");
+  }
+  async function onDelete(r) {
+    if (!window.confirm(`حذف واردات «${r.item}» بمبلغ ${finFmtK(r.amount)}؟`)) return;
+    if (!window.KineticData) return;
+    setBusyId(r.id);
+    try {
+      await window.KineticData.remove("manualIncome", r.id);
+      window.showToast && window.showToast("تم حذف الواردات", "success");
+    } catch (e) {
+      console.warn("delete income failed", e);
+      window.showToast && window.showToast(e.message || "تعذّر حذف الواردات", "error");
+    } finally { setBusyId(""); }
+  }
+  const tableColumns = [...columns, finActionsColumn(setEditInc, onDelete, busyId)];
+  return (
+    <div className="card card-pad" style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+        <div className="h2">الواردات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· إجمالي {finFmtK(total)}</span></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="badge b-green">{rows.length}</span>
+          <button className="btn btn-green" onClick={() => setAddOpen(true)} style={{ whiteSpace: "nowrap" }}><I.Plus size={14} /> إضافة واردات</button>
+          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+        </div>
+      </div>
+      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا واردات مسجّلة في هذه الفترة. اضغط «إضافة واردات» لإدخالها يدويًا." />
+      {addOpen && window.IncomeModal && (
+        <window.IncomeModal onClose={() => setAddOpen(false)} onSaved={() => setAddOpen(false)} />
+      )}
+      {editInc && window.IncomeModal && (
+        <window.IncomeModal
+          income={{ income_id: editInc.id, amount: editInc.amount, item: editInc.item, method: editInc.method, date: editInc.date }}
+          onClose={() => setEditInc(null)} onSaved={() => setEditInc(null)} />
       )}
     </div>
   );
@@ -3534,6 +3553,7 @@ function Reports({ go }) {
   window.useDataVersion && window.useDataVersion();
   const [section, setSection] = React.useState("daily");
   const [expenseOpen, setExpenseOpen] = React.useState(false);
+  const [incomeOpen, setIncomeOpen] = React.useState(false);
 
   // Only the owner (مدير) sees the monthly and yearly reports. The receptionist
   // (and other roles) is limited to the daily report — no monthly/yearly totals.
@@ -3558,7 +3578,8 @@ function Reports({ go }) {
           <div className="muted" style={{fontSize:13.5,marginTop:4}}>الإيرادات والمصروفات والجلسات{isOwner ? " — يومي / شهري / سنوي" : " اليومية"}، مباشرة من قاعدة البيانات.</div>
         </div>
         <div className="page-actions">
-          <button className="btn btn-blue" onClick={()=>setExpenseOpen(true)}><I.Dollar size={14}/> تسجيل المصروفات</button>
+          <button className="btn btn-green" onClick={()=>setIncomeOpen(true)}><I.Dollar size={14}/> تسجيل الواردات</button>
+          <button className="btn btn-blue" onClick={()=>setExpenseOpen(true)}><I.CreditCard size={14}/> تسجيل المصروفات</button>
         </div>
       </div>
 
@@ -3581,6 +3602,9 @@ function Reports({ go }) {
 
       {expenseOpen && window.ExpenseModal && (
         <window.ExpenseModal onClose={()=>setExpenseOpen(false)} onSaved={()=>window.dispatchEvent(new CustomEvent("kinetic:data-updated"))}/>
+      )}
+      {incomeOpen && window.IncomeModal && (
+        <window.IncomeModal onClose={()=>setIncomeOpen(false)} onSaved={()=>window.dispatchEvent(new CustomEvent("kinetic:data-updated"))}/>
       )}
     </Page>
   );
@@ -3610,7 +3634,7 @@ function DailyFinancialReport() {
     [day, provider, patientById, subByPatient, methodByPatient, DATA.sessions]
   );
 
-  const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.paymentHistory, DATA.payments]);
+  const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.manualIncome]);
   const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
   const byProvider = React.useMemo(() => finSessionsByProvider(daySessions, patientById), [daySessions, patientById]);
 
@@ -3654,6 +3678,12 @@ function DailyFinancialReport() {
         fileBase={`تقرير-يومي-${day}`}
         titleAr={`التقرير اليومي — ${day}`}
         filterSummary={[{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
+      />
+
+      <IncomeReportCard
+        from={day} to={day}
+        fileBase={`تقرير-يومي-${day}`} titleAr={`التقرير اليومي — ${day}`}
+        filterSummary={[{ label: "اليوم", value: day }]}
       />
 
       <ExpensesReportCard
@@ -3746,6 +3776,8 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
       </div>
 
       <SessionDetailTable rows={sessionRows} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
+
+      <IncomeReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
 
       <ExpensesReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
     </div>

@@ -281,6 +281,71 @@ function ExpenseModal({ onClose, onSaved, expense }){
 }
 window.ExpenseModal = ExpenseModal;
 
+// ── IncomeModal (واردات) — manual income entry for the financial reports ──
+// Income is fully manual: the finance person records each income entry here.
+// Mirrors ExpenseModal; writes to the manual_income table.
+function IncomeModal({ onClose, onSaved, income }){
+  const editing = !!(income && (income.income_id || income.id));
+  const [amount, setAmount] = React.useState(editing ? String(income.amount ?? "") : "");
+  const [item, setItem]     = React.useState(editing ? (income.item || "") : "");
+  const [method, setMethod] = React.useState(editing ? (income.method || PAYMENT_METHODS[0]) : PAYMENT_METHODS[0]);
+  const [date, setDate]     = React.useState(editing ? String(income.date || "").slice(0,10) : new Date().toISOString().slice(0,10));
+  const [saving, setSaving] = React.useState(false);
+
+  async function save(){
+    const amt = Number(amount);
+    if (!(amt > 0)) { window.showToast && window.showToast("أدخل مبلغًا صحيحًا", "error"); return; }
+    if (!item.trim()) { window.showToast && window.showToast("اكتب مصدر/بيان الواردات", "error"); return; }
+    const me = window.ME || {};
+    setSaving(true);
+    try {
+      if (editing) {
+        await window.KineticData.upsert("manualIncome", {
+          income_id: income.income_id || income.id,
+          amount: amt, item: item.trim(), method, date,
+          status: income.status || "active",
+        });
+        window.showToast && window.showToast("تم تعديل الواردات", "success");
+      } else {
+        await window.KineticData.upsert("manualIncome", {
+          income_id: "INC-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,5),
+          amount: amt, item: item.trim(), method, date,
+          created_by: me.auth_uid || me.id || null,
+          created_by_name: me.name || me.email || "—",
+          status: "active",
+          created_at: new Date().toISOString(),
+        });
+        window.showToast && window.showToast("تم تسجيل الواردات", "success");
+      }
+      onSaved && onSaved();
+      onClose && onClose();
+    } catch (e) {
+      console.warn("save income failed", e);
+      window.showToast && window.showToast("تعذّر حفظ الواردات", "error");
+    } finally { setSaving(false); }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={editing ? "تعديل الواردات" : "تسجيل الواردات"} width={460}
+      footer={<>
+        <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ الواردات"}</button>
+      </>}>
+      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
+        <Field label="المبلغ (ج.م)" required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></Field>
+        <Field label="التاريخ"><input className="input" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field>
+        <Field label="المصدر / البيان" required span={2}><input className="input" placeholder="مثال: جلسة علاج، دفعة باقة، رسوم كشف…" value={item} onChange={e=>setItem(e.target.value)}/></Field>
+        <Field label="طريقة الدفع" span={2}>
+          <select className="input" value={method} onChange={e=>setMethod(e.target.value)}>
+            {PAYMENT_METHODS.map(m=> <option key={m} value={m}>{m}</option>)}
+          </select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+window.IncomeModal = IncomeModal;
+
 function ReceptionDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
   const [quickPayOpen, setQuickPayOpen] = React.useState(false);
