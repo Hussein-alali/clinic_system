@@ -1450,11 +1450,56 @@ async function recordQuickPayment(input) {
   }
 }
 
+// Record a FREE-AMOUNT payment — not tied to any invoice / package / price.
+// The cashier (reception / doctor / owner) enters whatever amount is being
+// collected. Writes one row to the `payments` receipts table; it does NOT
+// touch invoices/subscriptions and does NOT feed the (manual) financial
+// reports. input: { patient_id, amount, method, reference, transaction_id, notes }
+async function recordFreePayment(input) {
+  const patientId = input && input.patient_id;
+  const amount = Number(input && input.amount);
+  const method = input && input.method;
+  if (!patientId) return { ok: false, error: "لم يتم اختيار المريض" };
+  if (!(amount > 0)) return { ok: false, error: "أدخل مبلغًا أكبر من صفر" };
+  if (!method) return { ok: false, error: "اختر طريقة الدفع" };
+
+  const me = window.ME || {};
+  const cashierId = me.staff_id || me.id || me.email || null;
+  const cashierName = me.name || me.email || "غير معروف";
+  const payment_id = __paymentId();
+  const receipt_no = __receiptNo();
+  const row = {
+    payment_id, patient_id: patientId,
+    cashier_id: cashierId, cashier_name: cashierName,
+    amount, method,
+    reference: (input.reference || "").trim() || null,
+    transaction_id: (input.transaction_id || "").trim() || null,
+    notes: (input.notes || "").trim() || null,
+    receipt_no, allocations: [],
+    status: "completed",
+    created_at: new Date().toISOString(),
+  };
+
+  if (sb) {
+    const { error } = await sb.from("payments").insert(row);
+    if (error) {
+      console.warn("free payment insert failed", error.message || error);
+      return { ok: false, error: error.message || "تعذّر تسجيل الدفع" };
+    }
+    await hydrateDomainTables().catch(()=>{});
+    return { ok: true, payment_id, receipt_no, amount };
+  }
+  // Offline / demo fallback.
+  try { await upsertRow("paymentHistory", row); } catch (e) { return { ok: false, error: e.message || String(e) }; }
+  return { ok: true, payment_id, receipt_no, amount };
+}
+
 const QuickPay = {
   searchPatients:      searchPatientsFor,
   loadFinancials:      loadPatientFinancials,
   loadHistory:         loadPaymentHistory,
   recordPayment:       recordQuickPayment,
+  recordFreePayment:   recordFreePayment,
 };
 
 // ══════════════════════════════════════════════════════════════

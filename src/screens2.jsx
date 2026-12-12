@@ -2009,6 +2009,9 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
   const [picks, setPicks] = React.useState({});
 
   // ── Payment details ───────────────────────────────────────
+  // Free amount — not tied to any package/invoice/price. The cashier types
+  // whatever is being collected.
+  const [amount, setAmt] = React.useState("");
   const [method, setMethod] = React.useState("");
   const [reference, setReference] = React.useState("");
   const [txId, setTxId] = React.useState("");
@@ -2036,24 +2039,17 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
     return () => { cancelled = true; clearTimeout(t); };
   }, [query, patient]);
 
-  async function pickPatient(p) {
+  // Free payment: selecting a patient no longer loads invoices/packages —
+  // the amount is entered by hand.
+  function pickPatient(p) {
     setPatient(p);
     setResults([]);
-    setLoading(true);
     setError("");
-    try {
-      const f = await window.QuickPay.loadFinancials(p.patient_id || p.id);
-      setFin(f);
-    } catch (e) {
-      console.warn("load financials failed", e);
-      setError("تعذّر تحميل البيانات المالية");
-    } finally { setLoading(false); }
   }
 
   function clearPatient() {
     setPatient(null);
-    setFin({ appointments: [], invoices: [], subscriptions: [] });
-    setPicks({});
+    setAmt("");
     setError("");
   }
 
@@ -2089,15 +2085,9 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
     });
   }
 
-  // ── Derived: totals + validation ──────────────────────────
-  const selected = Object.values(picks);
-  const total = selected.reduce((s, a) => s + (Number(a.amount) || 0), 0);
-  const hasOverpay = selected.some(a => (Number(a.amount) || 0) > a.max + 0.001);
-  const hasZero    = selected.some(a => !(Number(a.amount) > 0));
-  const readyToConfirm = patient && selected.length > 0 && method && !hasOverpay && !hasZero;
-
-  const anyFinancialItems =
-    fin.appointments.length + fin.invoices.length + fin.subscriptions.length > 0;
+  // ── Derived: total + validation ───────────────────────────
+  const total = Number(amount) || 0;
+  const readyToConfirm = patient && total > 0 && method;
 
   // ── Submit ────────────────────────────────────────────────
   async function confirmPayment() {
@@ -2110,17 +2100,15 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
     setSaving(true);
     setError("");
     try {
-      const allocations = selected.map(a => ({
-        type: a.type, id: a.id, amount: Number(a.amount),
-      }));
-      const res = await window.QuickPay.recordPayment({
+      const fn = (window.QuickPay && window.QuickPay.recordFreePayment) || null;
+      const res = fn ? await fn({
         patient_id: patient.patient_id || patient.id,
+        amount: total,
         method,
         reference: reference.trim(),
         transaction_id: txId.trim(),
         notes: notes.trim(),
-        allocations,
-      });
+      }) : { ok: false, error: "دالة الدفع غير متاحة" };
       if (!res.ok) { setError(res.error || "تعذّر تسجيل الدفع"); setSaving(false); return; }
       // Snapshot everything needed for the receipt BEFORE state resets.
       setReceipt({
@@ -2131,7 +2119,7 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
         reference: reference.trim(),
         transaction_id: txId.trim(),
         notes: notes.trim(),
-        allocations: selected.map(a => ({ ...a })),
+        allocations: [{ type: "free", label: "دفعة", amount: total }],
         patient: {
           id: patient.patient_id || patient.id,
           name: patient.name,
@@ -2170,15 +2158,6 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
         </>}>
         <div style={{display:"flex",flexDirection:"column",gap:12}}>
           <QpSummaryRow label="المريض" value={patient.name} sub={patient.patient_id || patient.id}/>
-          <div className="card" style={{padding:12,background:"var(--ink-50)"}}>
-            <div className="muted" style={{fontSize:11,marginBottom:6,letterSpacing:".05em",textTransform:"uppercase"}}>العناصر المحددة</div>
-            {selected.map(a => (
-              <div key={qpSelKey(a.type, a.id)} style={{display:"flex",justifyContent:"space-between",fontSize:12.5,padding:"4px 0"}}>
-                <span>{a.label}</span>
-                <span className="mono">EGP {Number(a.amount).toLocaleString("en-US")}</span>
-              </div>
-            ))}
-          </div>
           <QpSummaryRow label="طريقة الدفع" value={qpMethodLabel(method)}/>
           {(reference || txId) && (
             <QpSummaryRow label="رقم مرجعي" value={reference || txId}/>
@@ -2215,80 +2194,38 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
       {patient && (
         <div style={{display:"flex",flexDirection:"column",gap:16}}>
           <QpPatientChip patient={patient} onClear={clearPatient}/>
-          {loading && (
-            <div className="muted" style={{padding:"24px 0",textAlign:"center",fontSize:13}}>
-              <span className="spin" style={{display:"inline-block",width:16,height:16,border:"2px solid var(--ink-200)",borderTopColor:"var(--blue-500)",borderRadius:"50%",marginInlineEnd:8,verticalAlign:"middle"}}/>
-              جارٍ تحميل الرصيد المالي…
+
+          {/* Free amount — the cashier types whatever is being collected. */}
+          <div>
+            <div className="label" style={{marginBottom:6}}>المبلغ المحصَّل (ج.م)</div>
+            <input className="input mono" type="number" min="0" step="1" inputMode="decimal"
+              style={{height:48,fontSize:20,fontWeight:700}}
+              placeholder="0" value={amount}
+              onChange={e=>setAmt(e.target.value===""?"":Math.max(0, Number(e.target.value)||0))}
+              autoFocus/>
+            <div className="muted" style={{fontSize:11.5,marginTop:6}}>المبلغ حر — غير مرتبط بباقة أو فاتورة.</div>
+          </div>
+
+          <QpPaymentDetails
+            method={method} setMethod={setMethod}
+            reference={reference} setReference={setReference}
+            txId={txId} setTxId={setTxId}
+            notes={notes} setNotes={setNotes}
+          />
+
+          <div style={{
+            display:"flex",alignItems:"center",justifyContent:"space-between",
+            padding:"12px 14px",background:"var(--blue-50)",
+            border:"1px solid var(--blue-100)",borderRadius:12
+          }}>
+            <div>
+              <div className="muted" style={{fontSize:11.5,letterSpacing:".05em",textTransform:"uppercase"}}>الإجمالي</div>
+              <div className="mono" style={{fontSize:22,fontWeight:700,color:"var(--blue-900)"}}>EGP {total.toLocaleString("en-US")}</div>
             </div>
-          )}
-          {!loading && !anyFinancialItems && (
-            <EmptyState icon={<I.Check size={22}/>} title="لا مستحقات على المريض"
-              body="لا مواعيد أو فواتير أو اشتراكات بها رصيد متبقٍ."/>
-          )}
-          {!loading && anyFinancialItems && (
-            <>
-              <QpItemsSection
-                title="مواعيد غير مدفوعة" icon={<I.Calendar size={14}/>}
-                items={fin.appointments.map(a => ({
-                  key: a.booking_id || a.id,
-                  primary: `${a.type || "جلسة"} — ${a.date || "—"} ${a.time || ""}`.trim(),
-                  secondary: `${a.dr || a.doctor_name || ""} ${a.th ? "· " + a.th : ""}`.trim() || "موعد",
-                  remaining: a.remaining, badge: "b-amber",
-                }))}
-                type="appointment" picks={picks} toggle={toggle} setAmount={setAmount}
-              />
-              <QpItemsSection
-                title="فواتير غير مدفوعة" icon={<I.FileText size={14}/>}
-                items={fin.invoices.map(v => ({
-                  key: v.invoice_id || v.id,
-                  primary: `فاتورة ${v.invoice_id || v.id}`,
-                  secondary: `إجمالي EGP ${Number(v.amount||0).toLocaleString("en-US")} · مدفوع EGP ${Number(v.paid||0).toLocaleString("en-US")}`,
-                  remaining: v.remaining, badge: "b-blue",
-                }))}
-                type="invoice" picks={picks} toggle={toggle} setAmount={setAmount}
-              />
-              <QpItemsSection
-                title="اشتراكات وباقات" icon={<I.Package size={14}/>}
-                items={fin.subscriptions.map(s => {
-                  const remainingSessions = Math.max(0, (s.total_sessions||0) - (s.used_sessions||0));
-                  return {
-                    key: s.subscription_id || s.id,
-                    primary: s.package_name || "باقة",
-                    secondary: `${s.used_sessions||0}/${s.total_sessions||0} جلسات · متبقٍ ${remainingSessions}` +
-                               (s.expires_at ? ` · تنتهي ${s.expires_at}` : ""),
-                    remaining: s.remaining, badge: "b-violet",
-                    disabled: s.remaining <= 0,
-                  };
-                })}
-                type="subscription" picks={picks} toggle={toggle} setAmount={setAmount}
-              />
+            {!(total>0) && <div style={{color:"var(--red)",fontSize:12}}>أدخل مبلغًا أكبر من صفر</div>}
+          </div>
 
-              <QpPaymentDetails
-                method={method} setMethod={setMethod}
-                reference={reference} setReference={setReference}
-                txId={txId} setTxId={setTxId}
-                notes={notes} setNotes={setNotes}
-              />
-
-              <div style={{
-                display:"flex",alignItems:"center",justifyContent:"space-between",
-                padding:"12px 14px",background:"var(--blue-50)",
-                border:"1px solid var(--blue-100)",borderRadius:12
-              }}>
-                <div>
-                  <div className="muted" style={{fontSize:11.5,letterSpacing:".05em",textTransform:"uppercase"}}>الإجمالي المستحق</div>
-                  <div className="mono" style={{fontSize:22,fontWeight:700,color:"var(--blue-900)"}}>EGP {total.toLocaleString("en-US")}</div>
-                </div>
-                <div style={{textAlign:"right",fontSize:12,color:"var(--ink-500)"}}>
-                  {selected.length} عنصر محدد
-                  {hasOverpay && <div style={{color:"var(--red)",marginTop:4}}>مبلغ يتجاوز المتبقي</div>}
-                  {!hasOverpay && hasZero && <div style={{color:"var(--red)",marginTop:4}}>أدخل مبلغًا أكبر من صفر</div>}
-                </div>
-              </div>
-
-              {error && <div style={{fontSize:12,color:"var(--red)"}}>{error}</div>}
-            </>
-          )}
+          {error && <div style={{fontSize:12,color:"var(--red)"}}>{error}</div>}
         </div>
       )}
     </Modal>
@@ -2300,7 +2237,7 @@ function QpPatientSearch({ query, setQuery, results, searching, onPick }) {
   return (
     <div>
       <div className="muted" style={{fontSize:12.5,marginBottom:10,padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:8}}>
-        ابحث عن المريض بالاسم، رقم الهاتف، أو رقم الملف — ثم اختره لعرض المستحقات.
+        ابحث عن المريض بالاسم، رقم الهاتف، أو رقم الملف — ثم اختره لتسجيل الدفع.
       </div>
       <div style={{position:"relative",marginBottom:12}}>
         <I.Search size={15} style={{position:"absolute",insetInlineStart:12,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
