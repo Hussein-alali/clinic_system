@@ -799,7 +799,7 @@ function PatientFileModal({ pid, name, onClose, initialTab }){
     push("الجنس", p.gender==="F"?"أنثى":p.gender==="M"?"ذكر":"");
     push("العمر", p.age);
     push("تاريخ الميلاد", p.date_of_birth || p.dob);
-    push("العنوان", p.address);
+    if (!isTherapist) push("العنوان", p.address);
     if (!isTherapist) push("رقم الملف الطبي", p.medical_file_no);
     if (!isTherapist) push("الرقم القومي", p.national_id);
     push("المهنة", p.occupation || p.job);
