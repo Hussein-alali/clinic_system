@@ -902,8 +902,9 @@ const DATA_TABLES = {
                 cols: ["expense_id","amount","item","category","method","notes","date",
                        "created_by","created_by_name","status","created_at"] },
   manualIncome: { key: "manual_income", pk: "income_id", ls: "kinetic.manual_income",
-                cols: ["income_id","date","item","method","amount","patient_id",
-                       "created_by","created_by_name","status","created_at"] },
+                cols: ["income_id","date","item","method","amount","patient_id","patient_name",
+                       "provider","session_number","package_id","package_name","package_sessions",
+                       "paid","sessions_count","created_by","created_by_name","status","created_at"] },
   campaigns:  { key: "campaigns",  pk: "id",          ls: "kinetic.campaigns",
                 cols: ["id","name","audience","sent","read","replied","status","template","schedule","best"] },
   treatmentMethods: { key: "treatment_methods", pk: "method_id", ls: "kinetic.tx_methods",
@@ -1055,9 +1056,21 @@ function normalizeDomainData(D) {
     const d = (D.departments || []).find(x => x.id === deid);
     return d ? d.name_ar : "";
   };
-  D.patients = patients.map(p => ({
+  // Remaining-session balance per patient = Σ(total_sessions − used_sessions)
+  // across their subscriptions. Quick Pay tops this up (adds sessions), so the
+  // patients list "متبقي" and future booking know how many are left.
+  const remainByPatient = {};
+  (D.subscriptions || []).forEach(s => {
+    const pid = s.patient_id;
+    if (pid == null) return;
+    const left = (Number(s.total_sessions) || 0) - (Number(s.used_sessions) || 0);
+    remainByPatient[pid] = (remainByPatient[pid] || 0) + Math.max(0, left);
+  });
+  D.patients = patients.map(p => {
+    const pid = p.patient_id ?? p.id;
+    return {
     ...p,
-    id: p.patient_id ?? p.id,
+    id: pid,
     diag: p.diag ?? p.diagnosis ?? "",
     status: p.status ?? "نشط",
     registered: p.registered ?? String(p.created_at || "").slice(0, 10),
@@ -1065,7 +1078,9 @@ function normalizeDomainData(D) {
     surgeries: Array.isArray(p.surgeries) ? p.surgeries : [],
     dr: p.dr ?? "—", th: p.th ?? (nameOfTherapist(p.therapist_id) || "—"), job: p.job ?? "—",
     visited: p.visited ?? "—", payment: p.payment ?? "معلّق",
-  }));
+    remain: (p.remain != null ? p.remain : (remainByPatient[pid] != null ? remainByPatient[pid] : null)),
+    };
+  });
   D.appts = (D.appts || []).map(a => ({
     ...a,
     id: a.booking_id ?? a.id,
@@ -1153,16 +1168,28 @@ function normalizeDomainData(D) {
     created_by_name: e.created_by_name ?? "—",
     status: e.status ?? "active",
   }));
-  D.manualIncome = (D.manualIncome || []).map(e => ({
+  D.manualIncome = (D.manualIncome || []).map(e => {
+    const amount = Number(e.amount) || 0;
+    const paid = e.paid != null ? (Number(e.paid) || 0) : amount;
+    return {
     ...e,
     id: e.income_id ?? e.id,
-    amount: Number(e.amount) || 0,
+    amount,
+    paid,
+    remaining: Math.max(0, amount - paid),
     item: e.item ?? "",
     method: e.method ?? "—",
     date: e.date ?? String(e.created_at || "").slice(0, 10),
+    patient_name: e.patient_name ?? (nameOfPatient(e.patient_id) || "—"),
+    provider: e.provider ?? "—",
+    session_number: e.session_number ?? null,
+    package_name: e.package_name ?? "",
+    package_sessions: e.package_sessions != null ? Number(e.package_sessions) : null,
+    sessions_count: Number(e.sessions_count) || 0,
     created_by_name: e.created_by_name ?? "—",
     status: e.status ?? "active",
-  }));
+    };
+  });
 }
 window.normalizeDomainData = normalizeDomainData;
 
@@ -1507,12 +1534,61 @@ async function recordFreePayment(input) {
   return { ok: true, payment_id, receipt_no, amount };
 }
 
+// Add N sessions to a patient's remaining balance. Quick Pay calls this when
+// the cashier sells sessions: it tops up (or creates) the patient's
+// subscription so `total_sessions − used_sessions` grows by n. This is the
+// patient's session balance for future bookings — it does NOT feed the
+// (manual) financial reports.
+async function addPatientSessions(patientId, n) {
+  const add = Number(n) || 0;
+  if (!patientId || !(add > 0)) return { ok: true, added: 0 };
+  // Prefer an existing subscription for this patient (top it up).
+  const existing = (DATA.subscriptions || []).find(
+    s => (s.patient_id === patientId) && (s.status !== "ملغي" && s.status !== "cancelled")
+  );
+  try {
+    if (existing) {
+      const sid = existing.subscription_id || existing.id;
+      const total = (Number(existing.total_sessions) || 0) + add;
+      if (sb) {
+        const { error } = await sb.from("patient_subscriptions")
+          .update({ total_sessions: total, updated_at: new Date().toISOString() })
+          .eq("subscription_id", sid);
+        if (error) throw error;
+      } else {
+        await upsertRow("subscriptions", { ...existing, subscription_id: sid, total_sessions: total });
+      }
+    } else {
+      const row = {
+        subscription_id: "SUB-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+        patient_id: patientId,
+        package_id: null, package_name: "جلسات مضافة",
+        total_sessions: add, used_sessions: 0,
+        price: 0, paid: 0, status: "active",
+        created_at: new Date().toISOString(),
+      };
+      if (sb) {
+        const { error } = await sb.from("patient_subscriptions").insert(row);
+        if (error) throw error;
+      } else {
+        await upsertRow("subscriptions", row);
+      }
+    }
+    if (sb) await hydrateDomainTables().catch(() => {});
+    return { ok: true, added: add };
+  } catch (e) {
+    console.warn("addPatientSessions failed", e && (e.message || e));
+    return { ok: false, error: (e && e.message) || "تعذّر تحديث رصيد الجلسات" };
+  }
+}
+
 const QuickPay = {
   searchPatients:      searchPatientsFor,
   loadFinancials:      loadPatientFinancials,
   loadHistory:         loadPaymentHistory,
   recordPayment:       recordQuickPayment,
   recordFreePayment:   recordFreePayment,
+  addPatientSessions:  addPatientSessions,
 };
 
 // ══════════════════════════════════════════════════════════════

@@ -283,33 +283,105 @@ window.ExpenseModal = ExpenseModal;
 
 // ── IncomeModal (واردات) — manual income entry for the financial reports ──
 // Income is fully manual: the finance person records each income entry here.
-// Mirrors ExpenseModal; writes to the manual_income table.
+// An entry carries the full "session detail" (patient, provider, session #,
+// package/amount, paid, remaining, method, session count) and shows up as a
+// row in the تفاصيل الجلسات table in the reports. Writes to manual_income.
 function IncomeModal({ onClose, onSaved, income }){
   const editing = !!(income && (income.income_id || income.id));
+  const DATA = window.DATA || {};
+  const packages = (DATA.packages || []).filter(p => p.active !== false);
+  const providerNames = Array.from(new Set([
+    ...(DATA.doctors || []).map(d => d.name),
+    ...(DATA.therapists || []).map(t => t.name),
+  ].filter(Boolean)));
+
+  // Patient (search bar) ─────────────────────────────────────
+  const [patient, setPatient] = React.useState(
+    editing && income.patient_id
+      ? { patient_id: income.patient_id, id: income.patient_id, name: income.patient_name || income.patient || "—" }
+      : null
+  );
+  const [query, setQuery] = React.useState("");
+  const [results, setResults] = React.useState([]);
+  const [searching, setSearching] = React.useState(false);
+
+  // Session-detail fields ────────────────────────────────────
+  const [provider, setProvider] = React.useState(editing ? (income.provider || "") : "");
+  const [sessionNo, setSessionNo] = React.useState(editing && income.session_number != null ? String(income.session_number) : "");
+  const [packageId, setPackageId] = React.useState(editing ? (income.package_id || "") : "");
+  const [packageName, setPackageName] = React.useState(editing ? (income.package_name || "") : "");
+  const [pkgSessions, setPkgSessions] = React.useState(editing && income.package_sessions != null ? String(income.package_sessions) : "");
   const [amount, setAmount] = React.useState(editing ? String(income.amount ?? "") : "");
-  const [item, setItem]     = React.useState(editing ? (income.item || "") : "");
+  const [paid, setPaid]     = React.useState(editing ? String(income.paid ?? income.amount ?? "") : "");
+  const [sessionsCount, setSessionsCount] = React.useState(editing && income.sessions_count != null ? String(income.sessions_count) : "");
   const [method, setMethod] = React.useState(editing ? (income.method || PAYMENT_METHODS[0]) : PAYMENT_METHODS[0]);
   const [date, setDate]     = React.useState(editing ? String(income.date || "").slice(0,10) : new Date().toISOString().slice(0,10));
   const [saving, setSaving] = React.useState(false);
 
+  // Debounced patient search.
+  React.useEffect(() => {
+    if (patient) return;
+    if (!query.trim()) { setResults([]); return; }
+    let cancelled = false; setSearching(true);
+    const t = setTimeout(async () => {
+      try {
+        const r = await (window.QuickPay && window.QuickPay.searchPatients(query));
+        if (!cancelled) setResults(r || []);
+      } finally { if (!cancelled) setSearching(false); }
+    }, 180);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [query, patient]);
+
+  // Picking a package fills amount + session counts (still editable after).
+  function pickPackage(id) {
+    setPackageId(id);
+    const pkg = packages.find(p => String(p.id) === String(id));
+    if (pkg) {
+      setPackageName(pkg.name || "");
+      setPkgSessions(String(pkg.sessions ?? ""));
+      setAmount(String(pkg.price ?? ""));
+      if (!sessionsCount) setSessionsCount(String(pkg.sessions ?? ""));
+    } else {
+      setPackageName("");
+      setPkgSessions("");
+    }
+  }
+
+  const amt = Number(amount) || 0;
+  const paidN = Number(paid) || 0;
+  const remaining = Math.max(0, amt - paidN);
+
   async function save(){
-    const amt = Number(amount);
+    if (!patient) { window.showToast && window.showToast("اختر المريض أولًا", "error"); return; }
     if (!(amt > 0)) { window.showToast && window.showToast("أدخل مبلغًا صحيحًا", "error"); return; }
-    if (!item.trim()) { window.showToast && window.showToast("اكتب مصدر/بيان الواردات", "error"); return; }
     const me = window.ME || {};
+    const payload = {
+      patient_id: patient.patient_id || patient.id,
+      patient_name: patient.name || "—",
+      provider: provider || "—",
+      session_number: sessionNo === "" ? null : Math.max(0, Math.floor(Number(sessionNo) || 0)),
+      package_id: packageId || null,
+      package_name: packageName || "",
+      package_sessions: pkgSessions === "" ? null : Math.max(0, Math.floor(Number(pkgSessions) || 0)),
+      amount: amt,
+      paid: paidN,
+      sessions_count: sessionsCount === "" ? 0 : Math.max(0, Math.floor(Number(sessionsCount) || 0)),
+      item: packageName || "دفعة",
+      method, date,
+    };
     setSaving(true);
     try {
       if (editing) {
         await window.KineticData.upsert("manualIncome", {
           income_id: income.income_id || income.id,
-          amount: amt, item: item.trim(), method, date,
+          ...payload,
           status: income.status || "active",
         });
         window.showToast && window.showToast("تم تعديل الواردات", "success");
       } else {
         await window.KineticData.upsert("manualIncome", {
           income_id: "INC-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,5),
-          amount: amt, item: item.trim(), method, date,
+          ...payload,
           created_by: me.auth_uid || me.id || null,
           created_by_name: me.name || me.email || "—",
           status: "active",
@@ -326,20 +398,69 @@ function IncomeModal({ onClose, onSaved, income }){
   }
 
   return (
-    <Modal open onClose={onClose} title={editing ? "تعديل الواردات" : "تسجيل الواردات"} width={460}
+    <Modal open onClose={onClose} title={editing ? "تعديل الواردات" : "تسجيل الواردات"} width={560}
       footer={<>
         <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
-        <button className="btn btn-blue" onClick={save} disabled={saving}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ الواردات"}</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving || !patient || !(amt>0)}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ الواردات"}</button>
       </>}>
-      <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
-        <Field label="المبلغ (ج.م)" required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></Field>
-        <Field label="التاريخ"><input className="input" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field>
-        <Field label="المصدر / البيان" required span={2}><input className="input" placeholder="مثال: جلسة علاج، دفعة باقة، رسوم كشف…" value={item} onChange={e=>setItem(e.target.value)}/></Field>
-        <Field label="طريقة الدفع" span={2}>
-          <select className="input" value={method} onChange={e=>setMethod(e.target.value)}>
-            {PAYMENT_METHODS.map(m=> <option key={m} value={m}>{m}</option>)}
-          </select>
-        </Field>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        {/* Patient search / chip */}
+        {!patient ? (
+          <div>
+            <div className="label" style={{marginBottom:6}}>المريض</div>
+            <div style={{position:"relative"}}>
+              <I.Search size={14} style={{position:"absolute",right:11,top:"50%",transform:"translateY(-50%)",color:"var(--ink-400)"}}/>
+              <input className="input" autoFocus placeholder="ابحث عن المريض بالاسم أو الهاتف…" value={query}
+                onChange={e=>setQuery(e.target.value)} style={{paddingRight:32}}/>
+            </div>
+            {searching && <div className="muted" style={{fontSize:12,marginTop:6}}>جارٍ البحث…</div>}
+            {results.length > 0 && (
+              <div className="card" style={{marginTop:6,maxHeight:180,overflowY:"auto",padding:4}}>
+                {results.map(r=>(
+                  <button key={r.patient_id||r.id} className="btn btn-ghost" style={{width:"100%",justifyContent:"flex-start",textAlign:"start"}}
+                    onClick={()=>{ setPatient(r); setResults([]); setQuery(""); }}>
+                    <span style={{fontWeight:500}}>{r.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:10}}>
+            <div style={{fontWeight:600}}>{patient.name}</div>
+            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>{ setPatient(null); setQuery(""); }}>مريض آخر</button>
+          </div>
+        )}
+
+        <div className="rgrid c-sm" style={{"--gtc":"repeat(2,1fr)",gap:14}}>
+          <Field label="الأخصائي / الطبيب">
+            <select className="input" value={provider} onChange={e=>setProvider(e.target.value)}>
+              <option value="">— اختر —</option>
+              {providerNames.map(n=> <option key={n} value={n}>{n}</option>)}
+            </select>
+          </Field>
+          <Field label="رقم الجلسة"><input className="input" type="number" min="0" placeholder="—" value={sessionNo} onChange={e=>setSessionNo(e.target.value)}/></Field>
+
+          <Field label="الباقة" span={2}>
+            <select className="input" value={packageId} onChange={e=>pickPackage(e.target.value)}>
+              <option value="">بدون باقة</option>
+              {packages.map(p=> <option key={p.id} value={p.id}>{p.name} ({p.sessions} جلسة · {p.price} ج.م)</option>)}
+            </select>
+          </Field>
+
+          <Field label={packageId ? "مبلغ الباقة (ج.م)" : "المبلغ (ج.م)"} required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
+          <Field label="المدفوع (ج.م)"><input className="input" type="number" min="0" placeholder="0" value={paid} onChange={e=>setPaid(e.target.value)}/></Field>
+
+          <Field label="المتبقي (ج.م)"><input className="input mono" value={remaining.toLocaleString("en-US")} readOnly style={{background:"var(--ink-50)"}}/></Field>
+          <Field label="عدد الجلسات"><input className="input" type="number" min="0" placeholder="0" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)}/></Field>
+
+          <Field label="طريقة الدفع">
+            <select className="input" value={method} onChange={e=>setMethod(e.target.value)}>
+              {PAYMENT_METHODS.map(m=> <option key={m} value={m}>{m}</option>)}
+            </select>
+          </Field>
+          <Field label="التاريخ"><input className="input" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field>
+        </div>
       </div>
     </Modal>
   );

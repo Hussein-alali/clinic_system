@@ -504,6 +504,9 @@ function Patients({ go }) {
   const [confirmDelete, setConfirmDelete] = React.useState(null);
   const [layout, setLayout] = React.useState("table"); // table | grid
   const csvRef = React.useRef(null);
+  // Therapist is strictly read-only and must NOT see the patient file number:
+  // no edit, no delete, no رقم الملف column/chip anywhere in the patients area.
+  const isTherapist = (window.ME && window.ME.scope) === "therapist";
 
   // Stable reference so unrelated re-renders (data-updated ticks that
   // don't touch patients) don't force filtered/child memos to recompute.
@@ -578,7 +581,7 @@ function Patients({ go }) {
               <tr>
                 <th style={{width:36}}><input type="checkbox"/></th>
                 <th>المريض</th>
-                <th>رقم الملف</th>
+                {!isTherapist && <th>رقم الملف</th>}
                 <th>التشخيص</th>
                 <th>الطبيب</th>
                 <th>الأخصائي</th>
@@ -601,7 +604,7 @@ function Patients({ go }) {
                       </div>
                     </div>
                   </td>
-                  <td className="mono" style={{fontSize:12.5,color:"var(--ink-700)"}}>{p.id}</td>
+                  {!isTherapist && <td className="mono" style={{fontSize:12.5,color:"var(--ink-700)"}}>{p.id}</td>}
                   <td><span style={{fontSize:12.5}}>{p.diag}</span></td>
                   <td><span style={{fontSize:12.5}}>{p.dr}</span></td>
                   <td><span style={{fontSize:12.5}}>{p.th}</span></td>
@@ -617,8 +620,9 @@ function Patients({ go }) {
                   <td><PayBadge s={p.payment}/></td>
                   <td onClick={e=>e.stopPropagation()}>
                     <button className="btn btn-ghost btn-icon" onClick={()=>{setSelected(p);setView("detail")}}><I.Eye size={14}/></button>
-                    <button className="btn btn-ghost btn-icon" title="تعديل بيانات المريض" onClick={()=>setEditing(p)}><I.Edit size={14}/></button>
-                    <button className="btn btn-ghost btn-icon" onClick={()=>setConfirmDelete(p)} style={{color:"var(--red)"}}><I.Trash size={14}/></button>
+                    {/* Therapist is read-only: no edit, no delete. */}
+                    {!isTherapist && <button className="btn btn-ghost btn-icon" title="تعديل بيانات المريض" onClick={()=>setEditing(p)}><I.Edit size={14}/></button>}
+                    {!isTherapist && <button className="btn btn-ghost btn-icon" onClick={()=>setConfirmDelete(p)} style={{color:"var(--red)"}}><I.Trash size={14}/></button>}
                   </td>
                 </tr>
               ))}
@@ -643,7 +647,7 @@ function Patients({ go }) {
                 <div className="av lg">{p.name.split(" ").map(x=>x[0]).join("").slice(0,2)}</div>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontWeight:600,fontSize:14}}>{p.name}</div>
-                  <div className="mono" style={{fontSize:11,color:"var(--ink-500)"}}>{p.id}</div>
+                  {!isTherapist && <div className="mono" style={{fontSize:11,color:"var(--ink-500)"}}>{p.id}</div>}
                 </div>
                 <PayBadge s={p.payment}/>
               </div>
@@ -1158,7 +1162,7 @@ function PatientDetail({ p: pIn, onBack, go }) {
               <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
                 <h1 className="h1" style={{fontSize:24}}>{p.name}</h1>
                 <span className={"badge " + (p.status===INCOMPLETE_STATUS?"b-amber":"b-green")}><span className="dot"></span>{p.status}</span>
-                <span className="mono" style={{fontSize:11,color:"var(--ink-500)",border:"1px solid var(--ink-200)",padding:"2px 8px",borderRadius:6}}>{p.id}</span>
+                {!isTherapist && <span className="mono" style={{fontSize:11,color:"var(--ink-500)",border:"1px solid var(--ink-200)",padding:"2px 8px",borderRadius:6}}>{p.id}</span>}
               </div>
               <div style={{display:"flex",gap:"8px 18px",marginTop:8,fontSize:12.5,color:"var(--ink-500)",flexWrap:"wrap"}}>
                 <span style={{display:"flex",alignItems:"center",gap:6}}><I.User size={13}/> {p.age} y · {p.gender==="F"?"Female":"Male"}</span>
@@ -1176,12 +1180,13 @@ function PatientDetail({ p: pIn, onBack, go }) {
               <RowMenu size={15} items={[
                 ...(mayEdit ? [{ label:"تعديل", icon:<I.Edit size={13}/>, onClick:()=>setEditOpen(true) }] : []),
                 { label:"طباعة الملف", icon:<I.Print size={13}/>, onClick:()=>window.print() },
-                { label:"تصدير CSV", icon:<I.Download size={13}/>, onClick:()=>{
+                // CSV embeds the file number — withheld from the read-only therapist.
+                ...(!isTherapist ? [{ label:"تصدير CSV", icon:<I.Download size={13}/>, onClick:()=>{
                   const rows=["ID,الاسم,الهاتف,العمر,التشخيص,الحالة",`${p.id},${p.name},${p.phone},${p.age},${p.diag||""},${p.status||""}`];
                   const blob=new Blob([rows.join("\n")],{type:"text/csv;charset=utf-8;"});
                   const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`${p.id}.csv`;a.click();URL.revokeObjectURL(url);
                   if(window.showToast)window.showToast("تم تصدير الملف","success");
-                }},
+                }}] : []),
                 ...(!isTherapist ? [{ label:"إرسال واتساب", icon:<I.WhatsApp size={13}/>, onClick:()=>window.open(buildWhatsAppUrl(p.phone, `مرحبًا+${p.name}`),"_blank") }] : []),
                 ...(mayEdit ? [{ label:"حذف المريض", icon:<I.X size={13}/>, danger:true, onClick:async ()=>{
                   if (!window.confirm(`حذف ملف ${p.name}؟ لا يمكن التراجع.`)) return;
@@ -1241,8 +1246,8 @@ function PatientDetail({ p: pIn, onBack, go }) {
             <div className="h3" style={{marginBottom:12}}>البيانات الطبية</div>
             <InfoRow k="الشكوى الرئيسية" v={p.chief || "—"}/>
             <InfoRow k="التشخيص" v={p.diag || "—"}/>
-            <InfoRow k="أمراض مزمنة" v={p.chronic.length ? p.chronic.join(", ") : "—"}/>
-            <InfoRow k="العمليات" v={p.surgeries.length ? p.surgeries.join(", ") : "لا يوجد"}/>
+            <InfoRow k="أمراض مزمنة" v={(p.chronic || []).length ? p.chronic.join(", ") : "—"}/>
+            <InfoRow k="العمليات" v={(p.surgeries || []).length ? p.surgeries.join(", ") : "لا يوجد"}/>
           </div>
 
           <div className="card card-pad">
@@ -1261,12 +1266,13 @@ function PatientDetail({ p: pIn, onBack, go }) {
             <div className="h3" style={{marginBottom:12}}>إجراءات سريعة</div>
             <div style={{display:"flex",flexDirection:"column",gap:6}}>
               <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>window.print()}><I.FileText size={14}/> إنشاء تقرير تقدّم</button>
-              <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>window.open(buildWhatsAppUrl(p.phone, `تذكير+موعدك+غدًا+الساعة+09:00`),"_blank")}><I.Send size={14}/> إرسال تذكير</button>
-              <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>{
+              {/* Therapist is read-only and must not contact the patient or export the file number. */}
+              {!isTherapist && <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>window.open(buildWhatsAppUrl(p.phone, `تذكير+موعدك+غدًا+الساعة+09:00`),"_blank")}><I.Send size={14}/> إرسال تذكير</button>}
+              {!isTherapist && <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>{
                 const rows = ["الاسم,رقم الملف,التشخيص,الطبيب,الأخصائي", `${p.name},${p.id},${p.diag},${p.dr},${p.th}`];
                 downloadCsv(rows, `patient-${p.id}.csv`);
                 if (window.showToast) window.showToast("تم تصدير السجل الطبي", "success");
-              }}><I.Download size={14}/> تصدير السجل الطبي</button>
+              }}><I.Download size={14}/> تصدير السجل الطبي</button>}
             </div>
           </div>
         </div>
@@ -1295,11 +1301,12 @@ function InfoRow({ k, v }) {
 }
 
 function PatientOverview({ p }) {
+  const isTherapist = (window.ME && window.ME.scope) === "therapist";
   return (
     <div className="rgrid c-sm" style={{"--gtc":"1fr 1fr"}}>
       <div>
         <div className="h3" style={{marginBottom:10}}>البيانات الشخصية</div>
-        <InfoRow k="رقم الملف" v={<span className="mono">{p.id}</span>}/>
+        {!isTherapist && <InfoRow k="رقم الملف" v={<span className="mono">{p.id}</span>}/>}
         <InfoRow k="الاسم الكامل" v={p.name}/>
         <InfoRow k="الهاتف" v={p.phone}/>
         <InfoRow k="العمر" v={`${p.age} years`}/>

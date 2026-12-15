@@ -2012,6 +2012,8 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
   // Free amount — not tied to any package/invoice/price. The cashier types
   // whatever is being collected.
   const [amount, setAmt] = React.useState("");
+  // Sessions being sold — added to the patient's remaining balance (not reports).
+  const [sessionsCount, setSessionsCount] = React.useState("");
   const [method, setMethod] = React.useState("");
   const [reference, setReference] = React.useState("");
   const [txId, setTxId] = React.useState("");
@@ -2050,6 +2052,7 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
   function clearPatient() {
     setPatient(null);
     setAmt("");
+    setSessionsCount("");
     setError("");
   }
 
@@ -2110,6 +2113,18 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
         notes: notes.trim(),
       }) : { ok: false, error: "دالة الدفع غير متاحة" };
       if (!res.ok) { setError(res.error || "تعذّر تسجيل الدفع"); setSaving(false); return; }
+      // Sessions sold → top up the patient's remaining balance (not reports).
+      const nSessions = Math.max(0, Math.floor(Number(sessionsCount) || 0));
+      if (nSessions > 0 && window.QuickPay && window.QuickPay.addPatientSessions) {
+        try {
+          const sres = await window.QuickPay.addPatientSessions(patient.patient_id || patient.id, nSessions);
+          if (sres && sres.ok) {
+            if (window.showToast) window.showToast(`تمت إضافة ${nSessions} جلسة لرصيد المريض`, "success");
+          } else if (window.showToast) {
+            window.showToast((sres && sres.error) || "تعذّر تحديث رصيد الجلسات", "error");
+          }
+        } catch (se) { console.warn("add sessions failed", se); }
+      }
       // Snapshot everything needed for the receipt BEFORE state resets.
       setReceipt({
         payment_id: res.payment_id,
@@ -2204,6 +2219,16 @@ function QuickPaymentModal({ onClose, onDone, initialPatient }) {
               onChange={e=>setAmt(e.target.value===""?"":Math.max(0, Number(e.target.value)||0))}
               autoFocus/>
             <div className="muted" style={{fontSize:11.5,marginTop:6}}>المبلغ حر — غير مرتبط بباقة أو فاتورة.</div>
+          </div>
+
+          {/* Sessions sold — added to the patient's remaining balance. */}
+          <div>
+            <div className="label" style={{marginBottom:6}}>عدد الجلسات</div>
+            <input className="input mono" type="number" min="0" step="1" inputMode="numeric"
+              style={{height:44,fontSize:18,fontWeight:600}}
+              placeholder="0" value={sessionsCount}
+              onChange={e=>setSessionsCount(e.target.value===""?"":Math.max(0, Math.floor(Number(e.target.value)||0)))}/>
+            <div className="muted" style={{fontSize:11.5,marginTop:6}}>تُضاف لرصيد المريض المتبقي من الجلسات — اتركها صفرًا إن كانت دفعة فقط.</div>
           </div>
 
           <QpPaymentDetails
@@ -3079,32 +3104,52 @@ function finProviderList(patientById) {
 // entry by hand (table: manual_income). Reports never auto-derive income from
 // sessions/packages/payments.
 function finIncomeInRange(from, to) {
+  // Realized income = money actually collected = the "paid" on each manual entry.
   return (DATA.manualIncome || [])
     .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
-    .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    .reduce((s, e) => s + (Number(e.paid != null ? e.paid : e.amount) || 0), 0);
 }
 // Columns for the manual-income table — date / source / method / by / amount.
+// Columns for the manual income "session detail" table: date / patient /
+// provider / session # / package / sessions / amount / paid / remaining / method.
 function finIncomeColumns() {
   return [
-    { key: "date", label: "التاريخ", type: "date", width: 12 },
-    { key: "item", label: "المصدر / البيان", type: "text", width: 30 },
-    { key: "method", label: "طريقة الدفع", type: "text", width: 14 },
-    { key: "by", label: "بواسطة", type: "text", width: 16 },
-    { key: "amount", label: "المبلغ", type: "currency", total: true, width: 14 },
+    { key: "date", label: "التاريخ", type: "date", width: 11 },
+    { key: "patient", label: "المريض", type: "text", width: 16 },
+    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 15 },
+    { key: "session", label: "رقم الجلسة", type: "number", width: 8, render: r => r.session ? `جلسة ${r.session}` : "—" },
+    { key: "package", label: "الباقة", type: "text", width: 13 },
+    { key: "sessionsCount", label: "عدد الجلسات", type: "number", total: true, width: 8 },
+    { key: "amount", label: "مبلغ الباقة", type: "currency", total: true, width: 11 },
+    { key: "paid", label: "المدفوع", type: "currency", total: true, width: 11 },
+    { key: "outstanding", label: "المتبقي", type: "currency", total: true, width: 11 },
+    { key: "method", label: "طريقة الدفع", type: "text", width: 11 },
   ];
 }
-// Manual income rows recorded in [from,to], newest first.
-function finIncomeRows(from, to) {
+// Manual income rows recorded in [from,to], optionally narrowed to one provider.
+function finIncomeRows(from, to, provider) {
   return (DATA.manualIncome || [])
     .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
-    .map(e => ({
-      id: e.id || e.income_id,
-      date: String(e.date || e.created_at || "").slice(0, 10),
-      item: e.item || "—",
-      method: e.method || "—",
-      by: e.created_by_name || "—",
-      amount: Number(e.amount) || 0,
-    }))
+    .filter(e => !provider || provider === "all" || (e.provider || "—") === provider)
+    .map(e => {
+      const amount = Number(e.amount) || 0;
+      const paid = Number(e.paid != null ? e.paid : e.amount) || 0;
+      return {
+        id: e.id || e.income_id,
+        patient_id: e.patient_id || null,
+        date: String(e.date || e.created_at || "").slice(0, 10),
+        patient: e.patient_name || e.patient || "—",
+        provider: e.provider || "—",
+        session: e.session_number ?? 0,
+        package: e.package_name || "—",
+        package_id: e.package_id || null,
+        package_sessions: e.package_sessions ?? null,
+        sessionsCount: Number(e.sessions_count) || 0,
+        amount, paid,
+        outstanding: Math.max(0, amount - paid),
+        method: e.method || "—",
+      };
+    })
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 // Expenses (مصروفات) recorded in [from,to].
@@ -3252,55 +3297,65 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
   );
 }
 
-// Shared card: the period's MANUAL income (واردات) as a table (date / source /
-// method / by / amount) with Excel export, an "add income" button, and per-row
-// edit + delete. Income is fully manual — nothing feeds it automatically.
-function IncomeReportCard({ from, to, fileBase, titleAr, filterSummary }) {
+// The تفاصيل الجلسات table — driven ENTIRELY by the manually-recorded income
+// (manual_income). Each "تسجيل الواردات" entry is one row here: date / patient /
+// provider / session # / package / sessions / amount / paid / remaining /
+// method, with an add button, per-row edit + delete (via IncomeModal), and
+// Excel export. Replaces the old auto-from-sessions table.
+function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary }) {
   const [page, setPage] = React.useState(1);
   const [editInc, setEditInc] = React.useState(null);
   const [addOpen, setAddOpen] = React.useState(false);
   const [busyId, setBusyId] = React.useState("");
-  React.useEffect(() => { setPage(1); }, [from, to]);
-  const rows = React.useMemo(() => finIncomeRows(from, to), [from, to, DATA.manualIncome]);
+  React.useEffect(() => { setPage(1); }, [from, to, provider]);
+  const rows = React.useMemo(() => finIncomeRows(from, to, provider), [from, to, provider, DATA.manualIncome]);
   const columns = finIncomeColumns();
-  const total = rows.reduce((s, r) => s + r.amount, 0);
+  const totalPaid = rows.reduce((s, r) => s + r.paid, 0);
   function doExport() {
     const ok = exportReportExcel({
-      filename: `${fileBase}-واردات.xlsx`, sheetName: "الواردات",
-      title: `${titleAr} — الواردات`, filters: filterSummary || [], columns, rows,
+      filename: `${fileBase}-تفاصيل-الجلسات.xlsx`, sheetName: "تفاصيل الجلسات",
+      title: `${titleAr} — تفاصيل الجلسات`, filters: filterSummary || [], columns, rows,
     });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} واردًا إلى Excel`, "success");
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
   }
   async function onDelete(r) {
-    if (!window.confirm(`حذف واردات «${r.item}» بمبلغ ${finFmtK(r.amount)}؟`)) return;
+    if (!window.confirm(`حذف سجل «${r.patient}» بمبلغ ${finFmtK(r.amount)}؟`)) return;
     if (!window.KineticData) return;
     setBusyId(r.id);
     try {
       await window.KineticData.remove("manualIncome", r.id);
-      window.showToast && window.showToast("تم حذف الواردات", "success");
+      window.showToast && window.showToast("تم حذف السجل", "success");
     } catch (e) {
       console.warn("delete income failed", e);
-      window.showToast && window.showToast(e.message || "تعذّر حذف الواردات", "error");
+      window.showToast && window.showToast(e.message || "تعذّر حذف السجل", "error");
     } finally { setBusyId(""); }
   }
   const tableColumns = [...columns, finActionsColumn(setEditInc, onDelete, busyId)];
+  const toIncome = (r) => ({
+    income_id: r.id, patient_id: r.patient_id, patient_name: r.patient,
+    provider: r.provider === "—" ? "" : r.provider,
+    session_number: r.session || null,
+    package_id: r.package_id, package_name: r.package === "—" ? "" : r.package,
+    package_sessions: r.package_sessions,
+    amount: r.amount, paid: r.paid, sessions_count: r.sessionsCount,
+    method: r.method, date: r.date,
+  });
   return (
     <div className="card card-pad" style={{ marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
-        <div className="h2">الواردات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· إجمالي {finFmtK(total)}</span></div>
+        <div className="h2">تفاصيل الجلسات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· محصّل {finFmtK(totalPaid)}</span></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="badge b-green">{rows.length}</span>
-          <button className="btn btn-green" onClick={() => setAddOpen(true)} style={{ whiteSpace: "nowrap" }}><I.Plus size={14} /> إضافة واردات</button>
+          <button className="btn btn-green" onClick={() => setAddOpen(true)} style={{ whiteSpace: "nowrap" }}><I.Plus size={14} /> تسجيل الواردات</button>
           <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
         </div>
       </div>
-      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا واردات مسجّلة في هذه الفترة. اضغط «إضافة واردات» لإدخالها يدويًا." />
+      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا سجلات في هذه الفترة. اضغط «تسجيل الواردات» لإدخالها يدويًا." />
       {addOpen && window.IncomeModal && (
         <window.IncomeModal onClose={() => setAddOpen(false)} onSaved={() => setAddOpen(false)} />
       )}
       {editInc && window.IncomeModal && (
-        <window.IncomeModal
-          income={{ income_id: editInc.id, amount: editInc.amount, item: editInc.item, method: editInc.method, date: editInc.date }}
+        <window.IncomeModal income={toIncome(editInc)}
           onClose={() => setEditInc(null)} onSaved={() => setEditInc(null)} />
       )}
     </div>
@@ -3629,11 +3684,6 @@ function DailyFinancialReport() {
     [day, provider, patientById, DATA.sessions]
   );
 
-  const rows = React.useMemo(
-    () => finSessionRows(day, day, provider, patientById, subByPatient, methodByPatient),
-    [day, provider, patientById, subByPatient, methodByPatient, DATA.sessions]
-  );
-
   const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.manualIncome]);
   const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
   const byProvider = React.useMemo(() => finSessionsByProvider(daySessions, patientById), [daySessions, patientById]);
@@ -3673,17 +3723,10 @@ function DailyFinancialReport() {
 
       <FinSourceBreakdown from={day} to={day} />
 
-      <SessionDetailTable
-        rows={rows}
-        fileBase={`تقرير-يومي-${day}`}
-        titleAr={`التقرير اليومي — ${day}`}
-        filterSummary={[{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
-      />
-
       <IncomeReportCard
-        from={day} to={day}
+        from={day} to={day} provider={provider}
         fileBase={`تقرير-يومي-${day}`} titleAr={`التقرير اليومي — ${day}`}
-        filterSummary={[{ label: "اليوم", value: day }]}
+        filterSummary={[{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
       />
 
       <ExpensesReportCard
@@ -3775,9 +3818,7 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
         <ReportTable columns={columns} rows={byProvider} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
       </div>
 
-      <SessionDetailTable rows={sessionRows} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
-
-      <IncomeReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
+      <IncomeReportCard from={from} to={to} provider={provider} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
 
       <ExpensesReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
     </div>
