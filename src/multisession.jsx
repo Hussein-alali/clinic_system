@@ -789,6 +789,8 @@ function PatientFileModal({ pid, name, onClose, initialTab }){
   // Patient-info rows (label, value) — skip empties / placeholders.
   const infoRows = (() => {
     const p = patient, rows = [];
+    // Therapist is read-only and must not see the patient's identifying numbers.
+    const isTherapist = (window.ME && window.ME.scope) === "therapist";
     const push = (label, val) => { const v = (val===0?"0":val); if (v!==undefined && v!==null && String(v).trim()!=="" && String(v).trim()!=="—") rows.push([label, String(v).trim()]); };
     push("الاسم", p.name || name);
     push("رقم الهاتف", p.phone);
@@ -798,8 +800,8 @@ function PatientFileModal({ pid, name, onClose, initialTab }){
     push("العمر", p.age);
     push("تاريخ الميلاد", p.date_of_birth || p.dob);
     push("العنوان", p.address);
-    push("رقم الملف الطبي", p.medical_file_no);
-    push("الرقم القومي", p.national_id);
+    if (!isTherapist) push("رقم الملف الطبي", p.medical_file_no);
+    if (!isTherapist) push("الرقم القومي", p.national_id);
     push("المهنة", p.occupation || p.job);
     push("الطبيب", p.dr);
     push("الأخصائي", p.th);
