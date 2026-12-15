@@ -3305,7 +3305,6 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
 function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary }) {
   const [page, setPage] = React.useState(1);
   const [editInc, setEditInc] = React.useState(null);
-  const [addOpen, setAddOpen] = React.useState(false);
   const [busyId, setBusyId] = React.useState("");
   React.useEffect(() => { setPage(1); }, [from, to, provider]);
   const rows = React.useMemo(() => finIncomeRows(from, to, provider), [from, to, provider, DATA.manualIncome]);
@@ -3346,14 +3345,10 @@ function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary
         <div className="h2">تفاصيل الجلسات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· محصّل {finFmtK(totalPaid)}</span></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="badge b-green">{rows.length}</span>
-          <button className="btn btn-green" onClick={() => setAddOpen(true)} style={{ whiteSpace: "nowrap" }}><I.Plus size={14} /> تسجيل الواردات</button>
           <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
         </div>
       </div>
-      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا سجلات في هذه الفترة. اضغط «تسجيل الواردات» لإدخالها يدويًا." />
-      {addOpen && window.IncomeModal && (
-        <window.IncomeModal onClose={() => setAddOpen(false)} onSaved={() => setAddOpen(false)} />
-      )}
+      <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا سجلات في هذه الفترة. اضغط «تسجيل الواردات» في الأعلى لإدخالها يدويًا." />
       {editInc && window.IncomeModal && (
         <window.IncomeModal income={toIncome(editInc)}
           onClose={() => setEditInc(null)} onSaved={() => setEditInc(null)} />

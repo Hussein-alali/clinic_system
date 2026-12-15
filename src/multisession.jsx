@@ -793,8 +793,8 @@ function PatientFileModal({ pid, name, onClose, initialTab }){
     const isTherapist = (window.ME && window.ME.scope) === "therapist";
     const push = (label, val) => { const v = (val===0?"0":val); if (v!==undefined && v!==null && String(v).trim()!=="" && String(v).trim()!=="—") rows.push([label, String(v).trim()]); };
     push("الاسم", p.name || name);
-    push("رقم الهاتف", p.phone);
-    push("واتساب", p.whatsapp);
+    if (!isTherapist) push("رقم الهاتف", p.phone);
+    if (!isTherapist) push("واتساب", p.whatsapp);
     push("البريد الإلكتروني", p.email);
     push("الجنس", p.gender==="F"?"أنثى":p.gender==="M"?"ذكر":"");
     push("العمر", p.age);
