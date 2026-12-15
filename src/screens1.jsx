@@ -1166,7 +1166,8 @@ function PatientDetail({ p: pIn, onBack, go }) {
               </div>
               <div style={{display:"flex",gap:"8px 18px",marginTop:8,fontSize:12.5,color:"var(--ink-500)",flexWrap:"wrap"}}>
                 <span style={{display:"flex",alignItems:"center",gap:6}}><I.User size={13}/> {p.age} y · {p.gender==="F"?"Female":"Male"}</span>
-                <span style={{display:"flex",alignItems:"center",gap:6}}><I.Phone size={13}/> {p.phone}</span>
+                {/* Therapist must not see the patient's phone number (رقم المريض). */}
+                {!isTherapist && <span style={{display:"flex",alignItems:"center",gap:6}}><I.Phone size={13}/> {p.phone}</span>}
                 <span style={{display:"flex",alignItems:"center",gap:6}}><I.MapPin size={13}/> {p.address || "—"}</span>
                 <span style={{display:"flex",alignItems:"center",gap:6}}><I.Clock size={13}/> Reg. {p.registered}</span>
               </div>
@@ -1308,7 +1309,7 @@ function PatientOverview({ p }) {
         <div className="h3" style={{marginBottom:10}}>البيانات الشخصية</div>
         {!isTherapist && <InfoRow k="رقم الملف" v={<span className="mono">{p.id}</span>}/>}
         <InfoRow k="الاسم الكامل" v={p.name}/>
-        <InfoRow k="الهاتف" v={p.phone}/>
+        {!isTherapist && <InfoRow k="الهاتف" v={p.phone}/>}
         <InfoRow k="العمر" v={`${p.age} years`}/>
         <InfoRow k="الجنس" v={p.gender==="F"?"Female":"Male"}/>
         <InfoRow k="المهنة" v={p.job}/>
