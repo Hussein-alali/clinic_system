@@ -935,14 +935,32 @@ async function listTable(name) {
   const cfg = DATA_TABLES[name];
   if (!cfg) return [];
   if (sb) {
-    const { data, error } = await sb.from(cfg.key).select("*");
+    // Page through the whole table. PostgREST caps a single request at the
+    // project's max-rows (default 1000), so a plain select silently drops
+    // every row past the first page — new rows then vanish from the UI and
+    // from post-save readbacks. We loop with .range() (ordered by PK for a
+    // stable total order) until a short page signals the end.
+    const PAGE = 1000;
+    let all = [];
+    let from = 0;
+    let ok = true;
+    for (;;) {
+      let q = sb.from(cfg.key).select("*").range(from, from + PAGE - 1);
+      if (cfg.pk) q = q.order(cfg.pk, { ascending: true });
+      const { data, error } = await q;
+      if (error) { ok = false; console.warn(`listTable ${name} failed`, error.message || error); break; }
+      if (!Array.isArray(data)) { ok = false; break; }
+      all = all.concat(data);
+      if (data.length < PAGE) break;       // last (short) page reached
+      from += PAGE;
+      if (from > 500000) break;            // hard safety stop
+    }
     // On success (no error), trust the server — even if the response is [].
     // That way a deleted row on the server actually clears the LS cache.
-    if (!error && Array.isArray(data)) {
-      writeLS(cfg.ls, data);
-      return data;
+    if (ok) {
+      writeLS(cfg.ls, all);
+      return all;
     }
-    if (error) console.warn(`listTable ${name} failed`, error.message || error);
   }
   return readLS(cfg.ls, (window.DATA && window.DATA[name]) || []);
 }
@@ -1233,11 +1251,38 @@ function __normPhone(p) {
 }
 
 // Search patients by name (substring, case-insensitive), phone (digit
-// suffix match), or patient ID (prefix). Live data only — reads from
-// window.DATA.patients which is kept in sync with Supabase.
+// match), or patient ID. Runs SERVER-SIDE via the search_patients RPC so
+// it covers EVERY patient regardless of table size (the client list is
+// capped per request) and never downloads the whole table. The RPC is
+// SECURITY INVOKER, so the same "staff read patients" RLS still applies.
+// Falls back to a client-side filter when offline / RPC unavailable.
 async function searchPatientsFor(term) {
   const q = String(term || "").trim();
   if (!q) return [];
+
+  if (sb) {
+    try {
+      const { data, error } = await sb.rpc("search_patients", { term: q, max_results: 25 });
+      if (!error && Array.isArray(data)) {
+        // Prefer the richer normalized in-memory row when we already have
+        // it (keeps computed fields like `remain`); always expose `id`.
+        const byId = {};
+        for (const p of ((window.DATA && window.DATA.patients) || [])) {
+          byId[p.patient_id || p.id] = p;
+        }
+        return data.map(r => {
+          const pid = r.patient_id || r.id;
+          const mem = byId[pid];
+          return mem ? { ...r, ...mem } : { ...r, id: pid };
+        });
+      }
+      if (error) console.warn("search_patients RPC failed — falling back to local filter", error.message || error);
+    } catch (e) {
+      console.warn("search_patients RPC threw — falling back to local filter", e);
+    }
+  }
+
+  // Fallback: filter whatever is cached in memory / LS.
   const list = (window.DATA && window.DATA.patients) || await listTable("patients");
   const qLower = q.toLowerCase();
   const qDigits = __normPhone(q);
