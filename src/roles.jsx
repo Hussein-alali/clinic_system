@@ -308,7 +308,13 @@ function IncomeModal({ onClose, onSaved, income }){
   // Session-detail fields ────────────────────────────────────
   const [provider, setProvider] = React.useState(editing ? (income.provider || "") : "");
   const [sessionNo, setSessionNo] = React.useState(editing && income.session_number != null ? String(income.session_number) : "");
-  const [packageId, setPackageId] = React.useState(editing ? (income.package_id || "") : "");
+  // Multiple packages can be chosen at once; package_id stores them
+  // comma-joined. amount + session counts become the sum (still editable).
+  const [packageIds, setPackageIds] = React.useState(
+    editing && income.package_id
+      ? String(income.package_id).split(",").map(s => s.trim()).filter(Boolean)
+      : []
+  );
   const [packageName, setPackageName] = React.useState(editing ? (income.package_name || "") : "");
   const [pkgSessions, setPkgSessions] = React.useState(editing && income.package_sessions != null ? String(income.package_sessions) : "");
   const [amount, setAmount] = React.useState(editing ? String(income.amount ?? "") : "");
@@ -332,18 +338,32 @@ function IncomeModal({ onClose, onSaved, income }){
     return () => { cancelled = true; clearTimeout(t); };
   }, [query, patient]);
 
-  // Picking a package fills amount + session counts (still editable after).
-  function pickPackage(id) {
-    setPackageId(id);
-    const pkg = packages.find(p => String(p.id) === String(id));
-    if (pkg) {
-      setPackageName(pkg.name || "");
-      setPkgSessions(String(pkg.sessions ?? ""));
-      setAmount(String(pkg.price ?? ""));
-      if (!sessionsCount) setSessionsCount(String(pkg.sessions ?? ""));
-    } else {
-      setPackageName("");
-      setPkgSessions("");
+  // Toggling packages fills amount + session counts with the SUM of the
+  // selected packages (still editable after).
+  function togglePackage(id) {
+    const key = String(id);
+    const has = packageIds.includes(key);
+    const next = has ? packageIds.filter(x => x !== key) : [...packageIds, key];
+    setPackageIds(next);
+
+    const findPkg = x => packages.find(p => String(p.id) === x);
+    const sumSessions = ids => ids.map(findPkg).filter(Boolean).reduce((s, p) => s + (Number(p.sessions) || 0), 0);
+
+    const chosen = next.map(findPkg).filter(Boolean);
+    const totalPrice = chosen.reduce((s, p) => s + (Number(p.price) || 0), 0);
+    const totalSessions = sumSessions(next);
+    const prevTotalSessions = sumSessions(packageIds);  // before this toggle
+
+    setPackageName(chosen.map(p => p.name).join(" + "));
+    setPkgSessions(chosen.length ? String(totalSessions) : "");
+    if (chosen.length) {
+      setAmount(String(totalPrice));
+      // Keep عدد الجلسات in sync with the package total UNLESS the user
+      // has typed their own value (i.e. it no longer equals the previous
+      // auto-filled total).
+      if (sessionsCount === "" || sessionsCount === "0" || sessionsCount === String(prevTotalSessions)) {
+        setSessionsCount(String(totalSessions));
+      }
     }
   }
 
@@ -360,7 +380,7 @@ function IncomeModal({ onClose, onSaved, income }){
       patient_name: patient.name || "—",
       provider: provider || "—",
       session_number: sessionNo === "" ? null : Math.max(0, Math.floor(Number(sessionNo) || 0)),
-      package_id: packageId || null,
+      package_id: packageIds.length ? packageIds.join(",") : null,
       package_name: packageName || "",
       package_sessions: pkgSessions === "" ? null : Math.max(0, Math.floor(Number(pkgSessions) || 0)),
       amount: amt,
@@ -441,14 +461,29 @@ function IncomeModal({ onClose, onSaved, income }){
           </Field>
           <Field label="رقم الجلسة"><input className="input" type="number" min="0" placeholder="—" value={sessionNo} onChange={e=>setSessionNo(e.target.value)}/></Field>
 
-          <Field label="الباقة" span={2}>
-            <select className="input" value={packageId} onChange={e=>pickPackage(e.target.value)}>
-              <option value="">بدون باقة</option>
-              {packages.map(p=> <option key={p.id} value={p.id}>{p.name} ({p.sessions} جلسة · {p.price} ج.م)</option>)}
-            </select>
+          <Field label="الباقات (يمكن اختيار أكثر من واحدة)" span={2}>
+            <div className="card" style={{maxHeight:168,overflowY:"auto",padding:6,display:"flex",flexDirection:"column",gap:4}}>
+              {packages.length === 0 && <div className="muted" style={{fontSize:12,padding:6}}>لا توجد باقات مفعّلة</div>}
+              {packages.map(p=>{
+                const on = packageIds.includes(String(p.id));
+                return (
+                  <label key={p.id} style={{display:"flex",alignItems:"center",gap:8,padding:"6px 8px",borderRadius:8,cursor:"pointer",
+                    background:on?"var(--blue-50)":"transparent",border:"1px solid "+(on?"var(--blue-100)":"transparent")}}>
+                    <input type="checkbox" checked={on} onChange={()=>togglePackage(p.id)}/>
+                    <span style={{flex:1,fontWeight:on?600:500}}>{p.name}</span>
+                    <span className="mono muted" style={{fontSize:12,whiteSpace:"nowrap"}}>{p.sessions} جلسة · {p.price} ج.م</span>
+                  </label>
+                );
+              })}
+            </div>
+            {packageIds.length > 1 && (
+              <div className="muted" style={{fontSize:11.5,marginTop:5}}>
+                تم اختيار {packageIds.length} باقات — المبلغ وعدد الجلسات = المجموع (قابل للتعديل).
+              </div>
+            )}
           </Field>
 
-          <Field label={packageId ? "مبلغ الباقة (ج.م)" : "المبلغ (ج.م)"} required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
+          <Field label={packageIds.length ? "مبلغ الباقات (ج.م)" : "المبلغ (ج.م)"} required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
           <Field label="المدفوع (ج.م)"><input className="input" type="number" min="0" placeholder="0" value={paid} onChange={e=>setPaid(e.target.value)}/></Field>
 
           <Field label="المتبقي (ج.م)"><input className="input mono" value={remaining.toLocaleString("en-US")} readOnly style={{background:"var(--ink-50)"}}/></Field>
