@@ -291,8 +291,8 @@ function ConcurrentSessions(){
   // Search-filtered copies for the picker modal (type a name instead of
   // scrolling the whole caseload).
   const __pq = pickerQ.trim().toLowerCase();
-  const pickerApptChoices = __pq ? apptChoices.filter(x => String(x.p.name || "").toLowerCase().includes(__pq)) : apptChoices;
-  const pickerWalkIns = __pq ? walkIns.filter(p => String(p.name || "").toLowerCase().includes(__pq)) : walkIns;
+  const pickerApptChoices = __pq ? apptChoices.filter(x => matchesAr(x.p.name, __pq)) : apptChoices;
+  const pickerWalkIns = __pq ? walkIns.filter(p => matchesAr(p.name, __pq)) : walkIns;
 
   const runningCount = sessions.filter(s=>!s.paused).length;
 

@@ -519,10 +519,16 @@ function Patients({ go }) {
     [myPatients]
   );
   const filtered = React.useMemo(() => {
-    const q = search ? search.toLowerCase() : "";
+    const q = (search || "").trim();
+    const hidePrivate = (window.ME && window.ME.scope) === "therapist";
+    const digits = q.replace(/\D/g, "");
     return myPatients.filter(p => {
       if (statusFilter !== "الكل" && p.status !== statusFilter) return false;
-      if (q && !((p.name || "") + (p.id || "") + (p.diag || "")).toLowerCase().includes(q)) return false;
+      if (q) {
+        const hay = hidePrivate ? `${p.name || ""} ${p.diag || ""}` : `${p.name || ""} ${p.id || ""} ${p.diag || ""}`;
+        const byPhone = !hidePrivate && digits.length >= 4 && String(p.phone || "").replace(/\D/g, "").includes(digits);
+        if (!byPhone && !matchesAr(hay, q)) return false;
+      }
       return true;
     });
   }, [myPatients, statusFilter, search]);
@@ -4078,7 +4084,7 @@ function AppointmentList() {
     if (wantDate && apptDayOf(a) !== wantDate) return false;
     if (q) {
       const hay = `${a.patient||""} ${a.dr||""} ${a.th||""} ${a.type||""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      if (!matchesAr(hay, q)) return false;
     }
     return true;
   });

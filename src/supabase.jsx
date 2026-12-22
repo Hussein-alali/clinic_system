@@ -975,6 +975,10 @@ async function upsertRow(name, row) {
   const pk = pkOf(cfg, row);
   const normalized = { ...row };
   if (pk != null) { normalized[cfg.pk] = pk; normalized.id = pk; }
+  // Stray double/trailing spaces are invisible in HTML but break matching.
+  if (name === "patients" && typeof normalized.name === "string") {
+    normalized.name = normalized.name.replace(/\s+/g, " ").trim();
+  }
 
   const idx = list.findIndex(r => pkOf(cfg, r) === pk);
   const next = idx === -1
@@ -1213,6 +1217,41 @@ window.normalizeDomainData = normalizeDomainData;
 
 // Hydrate domain tables from Supabase (if configured) into window.DATA
 // on boot. Non-blocking: the UI renders first, real data swaps in.
+// ── Stale-build detector ──────────────────────────────────────
+// A tab left open (or a cached index.html) keeps running an old bundle
+// after a deploy. Compare the running ?v= hash with the server's and offer a
+// reload through a fresh URL.
+function watchForNewBuild() {
+  const tag = document.querySelector('script[src*="app.min.js?v="]');
+  if (!tag) return;
+  const running = tag.getAttribute("src").split("?v=")[1];
+  let last = 0;
+  async function check() {
+    if (document.getElementById("new-build-bar") || Date.now() - last < 60000) return;
+    last = Date.now();
+    try {
+      const res = await fetch(location.pathname + "?_=" + last, { cache: "no-store" });
+      const m = res.ok && (await res.text()).match(/app\.min\.js\?v=([a-f0-9]+)/);
+      if (!m || m[1] === running || document.getElementById("new-build-bar")) return;
+      const bar = document.createElement("button");
+      bar.id = "new-build-bar";
+      bar.type = "button";
+      bar.textContent = "يوجد تحديث جديد للنظام — اضغط هنا للتحديث";
+      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99999;padding:12px;border:0;cursor:pointer;background:#b45309;color:#fff;font:600 14px inherit";
+      bar.onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set("v", m[1]);
+        location.replace(url.toString());
+      };
+      document.body.appendChild(bar);
+    } catch (e) { /* offline — try again later */ }
+  }
+  setTimeout(check, 3000);
+  setInterval(check, 5 * 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+}
+setTimeout(watchForNewBuild, 0);
+
 async function hydrateDomainTables() {
   if (!sb) return;
   const fetched = {};
@@ -1290,7 +1329,7 @@ async function searchPatientsFor(term) {
     const name = String(p.name || "").toLowerCase();
     const pid  = String(p.patient_id || p.id || "").toLowerCase();
     const ph   = __normPhone(p.phone);
-    if (name.includes(qLower)) return true;
+    if (matchesAr(name, q)) return true;
     if (pid.includes(qLower)) return true;
     if (qDigits && ph && (ph.endsWith(qDigits) || ph.includes(qDigits))) return true;
     return false;
