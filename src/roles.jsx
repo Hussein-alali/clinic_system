@@ -504,10 +504,6 @@ window.IncomeModal = IncomeModal;
 
 function ReceptionDashboard({ go, user }){
   window.useDataVersion && window.useDataVersion();
-  const [quickPayOpen, setQuickPayOpen] = React.useState(false);
-  // When set, QuickPay opens pre-selected on this patient (from the
-  // "needs collection" list). { patient_id, id, name }.
-  const [payFor, setPayFor] = React.useState(null);
   const [subOpen, setSubOpen] = React.useState(false);
   const today = new Date().toISOString().slice(0,10);
   const apptDay = a => String((a && (a.date || a.created_at)) || "").slice(0,10);
@@ -530,8 +526,6 @@ function ReceptionDashboard({ go, user }){
   // "Needs collection" — patients who still owe money: unpaid/partial
   // invoices plus package subscriptions whose price isn't fully paid
   // (installments). Grouped per patient so each row = one person to charge
-  // via دفع سريع. (Payments/invoices pages were removed, so collection now
-  // happens through Quick Pay.)
   const collect = React.useMemo(() => {
     const byPatient = {};
     const add = (pid, name, remaining) => {
@@ -560,7 +554,6 @@ function ReceptionDashboard({ go, user }){
         right={<>
           <button className="btn btn-secondary" onClick={()=>go("patients")}><I.Plus size={14}/> مريض جديد</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
-          <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> حجز موعد</button>
         </>}
       />
@@ -617,34 +610,19 @@ function ReceptionDashboard({ go, user }){
                 <div className="muted" style={{fontSize:12.5,padding:"14px 0",textAlign:"center"}}>لا مستحقات معلّقة حاليًا.</div>
               )}
               {collect.slice(0,5).map(p=>(
-                <button key={p.patient_id} type="button"
-                  onClick={()=>{ setPayFor(p); setQuickPayOpen(true); }}
-                  title="تحصيل عبر الدفع السريع"
-                  style={{display:"flex",alignItems:"center",gap:10,width:"100%",textAlign:"inherit",
-                          background:"transparent",border:"none",padding:"6px 4px",borderRadius:10,cursor:"pointer",fontFamily:"inherit"}}
-                  onMouseEnter={e=>e.currentTarget.style.background="var(--ink-50)"}
-                  onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                <div key={p.patient_id} style={{display:"flex",alignItems:"center",gap:10,padding:"6px 4px"}}>
                   <div className="av sm" style={{background:"var(--ink-100)",color:"var(--ink-700)"}}>{initialsOf(p.name)}</div>
                   <div style={{flex:1,minWidth:0}}><div style={{fontSize:12.5,fontWeight:500,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{p.name}</div><div className="mono" style={{fontSize:11,color:"var(--ink-500)"}}>{p.patient_id}</div></div>
                   <div style={{textAlign:"left",display:"flex",alignItems:"center",gap:6}}>
                     <div className="mono" style={{fontSize:12.5,fontWeight:600}}>EGP {Math.round(p.remaining).toLocaleString("en-US")}</div>
-                    <I.CreditCard size={13} style={{color:"var(--blue-600)"}}/>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
-            <button className="btn btn-blue" style={{width:"100%",justifyContent:"center",marginTop:14}} onClick={()=>{ setPayFor(null); setQuickPayOpen(true); }}><I.CreditCard size={13}/> دفع سريع</button>
           </div>
         </div>
       </div>
 
-      {quickPayOpen && window.QuickPaymentModal && (
-        <window.QuickPaymentModal
-          initialPatient={payFor}
-          onClose={()=>{ setQuickPayOpen(false); setPayFor(null); }}
-          onDone={()=>{ setQuickPayOpen(false); setPayFor(null); }}
-        />
-      )}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );
