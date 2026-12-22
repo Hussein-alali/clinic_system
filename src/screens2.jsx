@@ -3128,6 +3128,7 @@ function finIncomeColumns() {
 }
 // Manual income rows recorded in [from,to], optionally narrowed to one provider.
 function finIncomeRows(from, to, provider) {
+  const dues = patientDues();
   return (DATA.manualIncome || [])
     .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
     .filter(e => !provider || provider === "all" || (e.provider || "—") === provider)
@@ -3146,7 +3147,7 @@ function finIncomeRows(from, to, provider) {
         package_sessions: e.package_sessions ?? null,
         sessionsCount: Number(e.sessions_count) || 0,
         amount, paid,
-        outstanding: Math.max(0, amount - paid),
+        outstanding: dues.rows[e.income_id || e.id] ?? Math.max(0, amount - paid),
         method: e.method || "—",
       };
     })

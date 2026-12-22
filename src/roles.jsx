@@ -369,11 +369,22 @@ function IncomeModal({ onClose, onSaved, income }){
 
   const amt = Number(amount) || 0;
   const paidN = Number(paid) || 0;
-  const remaining = Math.max(0, amt - paidN);
+  // What the patient owed before this entry, and after saving it.
+  const pid = patient && (patient.patient_id || patient.id);
+  const before = pid
+    ? ((patientDues(editing ? (income.income_id || income.id) : null).patients[String(pid)] || {}).remaining || 0)
+    : 0;
+  const remaining = Math.max(0, before + amt - paidN);
+  const canSave = !!patient && (amt > 0 || paidN > 0);
+
+  function startSettlement() {
+    setPackageIds([]); setPackageName(""); setPkgSessions(""); setSessionsCount("");
+    setAmount("0"); setPaid(String(before));
+  }
 
   async function save(){
     if (!patient) { window.showToast && window.showToast("اختر المريض أولًا", "error"); return; }
-    if (!(amt > 0)) { window.showToast && window.showToast("أدخل مبلغًا صحيحًا", "error"); return; }
+    if (!(amt > 0 || paidN > 0)) { window.showToast && window.showToast("أدخل مبلغًا صحيحًا", "error"); return; }
     const me = window.ME || {};
     const payload = {
       patient_id: patient.patient_id || patient.id,
@@ -381,12 +392,12 @@ function IncomeModal({ onClose, onSaved, income }){
       provider: provider || "—",
       session_number: sessionNo === "" ? null : Math.max(0, Math.floor(Number(sessionNo) || 0)),
       package_id: packageIds.length ? packageIds.join(",") : null,
-      package_name: packageName || "",
+      package_name: packageName || (amt > 0 ? "" : "سداد مستحقات"),
       package_sessions: pkgSessions === "" ? null : Math.max(0, Math.floor(Number(pkgSessions) || 0)),
       amount: amt,
       paid: paidN,
       sessions_count: sessionsCount === "" ? 0 : Math.max(0, Math.floor(Number(sessionsCount) || 0)),
-      item: packageName || "دفعة",
+      item: packageName || (amt > 0 ? "دفعة" : "سداد مستحقات"),
       method, date,
     };
     setSaving(true);
@@ -421,7 +432,7 @@ function IncomeModal({ onClose, onSaved, income }){
     <Modal open onClose={onClose} title={editing ? "تعديل الواردات" : "تسجيل الواردات"} width={560}
       footer={<>
         <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
-        <button className="btn btn-blue" onClick={save} disabled={saving || !patient || !(amt>0)}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ الواردات"}</button>
+        <button className="btn btn-blue" onClick={save} disabled={saving || !canSave}><I.Check size={13}/> {editing ? "حفظ التعديل" : "حفظ الواردات"}</button>
       </>}>
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
         {/* Patient search / chip */}
@@ -449,6 +460,13 @@ function IncomeModal({ onClose, onSaved, income }){
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:10}}>
             <div style={{fontWeight:600}}>{patient.name}</div>
             <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>{ setPatient(null); setQuery(""); }}>مريض آخر</button>
+          </div>
+        )}
+
+        {before > 0 && (
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",padding:"10px 12px",border:"1px solid var(--ink-200)",borderRadius:10}}>
+            <div>المستحق على المريض: <span className="mono" style={{fontWeight:600,color:"var(--red)"}}>{before.toLocaleString("en-US")} ج.م</span></div>
+            <button type="button" className="btn btn-secondary" style={{fontSize:12}} onClick={startSettlement}>سداد المستحق</button>
           </div>
         )}
 
@@ -486,7 +504,7 @@ function IncomeModal({ onClose, onSaved, income }){
           <Field label={packageIds.length ? "مبلغ الباقات (ج.م)" : "المبلغ (ج.م)"} required><input className="input" type="number" min="0" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
           <Field label="المدفوع (ج.م)"><input className="input" type="number" min="0" placeholder="0" value={paid} onChange={e=>setPaid(e.target.value)}/></Field>
 
-          <Field label="المتبقي (ج.م)"><input className="input mono" value={remaining.toLocaleString("en-US")} readOnly style={{background:"var(--ink-50)"}}/></Field>
+          <Field label="المتبقي على المريض (ج.م)"><input className="input mono" value={remaining.toLocaleString("en-US")} readOnly style={{background:"var(--ink-50)"}}/></Field>
           <Field label="عدد الجلسات"><input className="input" type="number" min="0" placeholder="0" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)}/></Field>
 
           <Field label="طريقة الدفع">
@@ -526,24 +544,11 @@ function ReceptionDashboard({ go, user }){
   // "Needs collection" — patients who still owe money: unpaid/partial
   // invoices plus package subscriptions whose price isn't fully paid
   // (installments). Grouped per patient so each row = one person to charge
-  const collect = React.useMemo(() => {
-    const byPatient = {};
-    const add = (pid, name, remaining) => {
-      if (!pid || !(remaining > 0)) return;
-      const k = String(pid);
-      if (!byPatient[k]) byPatient[k] = { patient_id: pid, name: name || "—", remaining: 0 };
-      byPatient[k].remaining += remaining;
-    };
-    (DATA.payments || []).forEach(v => {
-      if (v.status === "مدفوع") return;
-      add(v.patient_id, v.patient, (Number(v.amount)||0) - (Number(v.paid)||0));
-    });
-    (DATA.subscriptions || []).forEach(s => {
-      if (s.status === "cancelled" || s.status === "expired") return;
-      add(s.patient_id, s.patient, (Number(s.price)||0) - (Number(s.paid)||0));
-    });
-    return Object.values(byPatient).sort((a,b)=>b.remaining-a.remaining);
-  }, [DATA.payments, DATA.subscriptions]);
+  const collect = React.useMemo(() =>
+    Object.values(patientDues().patients)
+      .filter(p => p.remaining > 0)
+      .sort((x, y) => y.remaining - x.remaining),
+    [DATA.payments, DATA.subscriptions, DATA.manualIncome]);
 
   return (
     <Page>
