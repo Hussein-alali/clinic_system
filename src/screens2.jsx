@@ -1177,7 +1177,7 @@ function SessionTimeline({ mini, p, filter }) {
   if (f.q && f.q.trim()) {
     const q = f.q.trim().toLowerCase();
     rows = rows.filter(s =>
-      String(s.patient || "").toLowerCase().includes(q) ||
+      matchesAr(s.patient, q) ||
       String(s.notes || s.session_notes || "").toLowerCase().includes(q));
   }
   if (f.therapist) rows = rows.filter(s => String(s.therapist || "") === f.therapist);

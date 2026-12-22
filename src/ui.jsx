@@ -678,6 +678,17 @@ function normalizeAr(s) {
     .replace(/\s+/g, " ")
     .trim();
 }
+// Patient-friendly matching: every typed word must appear (any order), so
+// double spaces, hamza/taa-marbuta variants and skipped middle names still
+// match; the space-stripped compare covers "عبد الرحمن" vs "عبدالرحمن".
+function matchesAr(hay, query) {
+  const q = normalizeAr(query);
+  if (!q) return true;
+  const h = normalizeAr(hay);
+  return q.split(" ").every(t => h.includes(t))
+    || h.replace(/ /g, "").includes(q.replace(/ /g, ""));
+}
+window.matchesAr = matchesAr;
 function initialsOf2(name) {
   return (name || "?").trim().split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase();
 }
@@ -1661,8 +1672,9 @@ function CommandPalette({ open, onClose, onNav }) {
   // finance-only invoices, etc. Falls back to unscoped when helpers aren't
   // loaded (early boot).
   const data = window.DATA || {};
-  const norm = (s) => (s || "").toString().toLowerCase();
-  const query = norm(q).trim();
+  const query = normalizeAr(q);
+  // The therapist must never see the patient's phone or file number.
+  const isTherapist = (window.ME && window.ME.scope) === "therapist";
 
   const patients = window.scopePatients ? window.scopePatients(data.patients || []) : (data.patients || []);
   const appts    = window.scopeAppts    ? window.scopeAppts(data.appts || [])       : (data.appts || []);
@@ -1678,8 +1690,9 @@ function CommandPalette({ open, onClose, onNav }) {
   const items = [];
   patients.forEach(p => items.push({
     kind: "patient", route: "patients", id: p.id,
-    title: p.name, sub: `${p.id} · ${p.diag || ""} · ${p.phone || ""}`,
-    hay: `${p.name} ${p.id} ${p.phone || ""} ${p.diag || ""}`,
+    title: p.name,
+    sub: isTherapist ? (p.diag || "") : `${p.id} · ${p.diag || ""} · ${p.phone || ""}`,
+    hay: isTherapist ? `${p.name} ${p.diag || ""}` : `${p.name} ${p.id} ${p.phone || ""} ${p.diag || ""}`,
     icon: I.Users,
   }));
   appts.forEach(a => items.push({
@@ -1712,7 +1725,7 @@ function CommandPalette({ open, onClose, onNav }) {
   }));
 
   const results = query
-    ? items.filter(it => norm(it.hay).includes(query)).slice(0, 30)
+    ? items.filter(it => matchesAr(it.hay, query)).slice(0, 30)
     : NAV.map(n => ({ kind: "page", route: n.route, id: n.route, title: n.title, sub: "الانتقال", icon: n.icon }));
 
   const sel = results[Math.min(i, results.length - 1)];
