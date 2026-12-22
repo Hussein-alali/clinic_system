@@ -123,7 +123,6 @@ function Dashboard({ go }) {
     setRangeState(r);
     try { localStorage.setItem(LS_RANGE, r); } catch {}
   }, []);
-  const [quickPayOpen, setQuickPayOpen] = React.useState(false);
   const [subOpen, setSubOpen] = React.useState(false);
 
   const patients = DATA.patients, appts = DATA.appts, payments = DATA.payments;
@@ -277,7 +276,6 @@ function Dashboard({ go }) {
           </div>
           <button className="btn btn-secondary" onClick={handleExportCsv}><I.Download size={14}/> تصدير</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
-          <button className="btn btn-secondary" onClick={()=>setQuickPayOpen(true)}><I.CreditCard size={14}/> دفع سريع</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> موعد جديد</button>
         </div>
       </div>
@@ -447,12 +445,6 @@ function Dashboard({ go }) {
         </div>
       </div>
 
-      {quickPayOpen && window.QuickPaymentModal && (
-        <window.QuickPaymentModal
-          onClose={()=>setQuickPayOpen(false)}
-          onDone={()=>setQuickPayOpen(false)}
-        />
-      )}
       {subOpen && window.SubstituteModal && <window.SubstituteModal onClose={()=>setSubOpen(false)}/>}
     </Page>
   );

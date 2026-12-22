@@ -1059,6 +1059,50 @@ async function removeRow(name, id) {
 const BOOKING_STATUS_AR = { pending:"معلّق", confirmed:"مؤكد", completed:"مكتمل", cancelled:"ملغي", "no-show":"لم يحضر", available:"متاح" };
 const INVOICE_STATUS_AR = { paid:"مدفوع", partial:"جزئي", pending:"معلّق", overdue:"متأخر" };
 
+// ── Patient dues ──────────────────────────────────────────────
+// Derived, never stored: what each patient still owes across open invoices,
+// subscriptions and manual income entries. Money paid above an entry's amount
+// (e.g. a settlement row with amount 0) pays off the oldest income debts
+// first, then invoice/subscription dues. excludeId skips the entry being edited.
+function patientDues(excludeId) {
+  const D = window.DATA || {};
+  const patients = {}, rows = {};
+  const of = (pid, name) => {
+    const k = String(pid);
+    if (!patients[k]) patients[k] = { patient_id: pid, name: name || "—", other: 0, debts: [], credit: 0 };
+    return patients[k];
+  };
+  (D.payments || []).forEach(v => {
+    if (v.status === "مدفوع" || !v.patient_id) return;
+    of(v.patient_id, v.patient).other += Math.max(0, (Number(v.amount) || 0) - (Number(v.paid) || 0));
+  });
+  (D.subscriptions || []).forEach(s => {
+    if (s.status === "cancelled" || s.status === "expired" || !s.patient_id) return;
+    of(s.patient_id, s.patient).other += Math.max(0, (Number(s.price) || 0) - (Number(s.paid) || 0));
+  });
+  const stamp = e => String(e.date || "").slice(0, 10) + String(e.created_at || "");
+  (D.manualIncome || [])
+    .filter(e => e.patient_id && e.status !== "deleted" && (e.income_id || e.id) !== excludeId)
+    .sort((a, b) => stamp(a).localeCompare(stamp(b)))
+    .forEach(e => {
+      const p = of(e.patient_id, e.patient_name);
+      const diff = (Number(e.amount) || 0) - (Number(e.paid != null ? e.paid : e.amount) || 0);
+      const id = e.income_id || e.id;
+      rows[id] = Math.max(0, diff);
+      if (diff > 0) p.debts.push(id); else p.credit -= diff;
+    });
+  for (const p of Object.values(patients)) {
+    let debt = 0;
+    for (const id of p.debts) {
+      const used = Math.min(p.credit, rows[id]);
+      rows[id] -= used; p.credit -= used; debt += rows[id];
+    }
+    p.remaining = Math.max(0, p.other + debt - p.credit);
+  }
+  return { patients, rows };
+}
+window.patientDues = patientDues;
+
 function normalizeDomainData(D) {
   const patients = D.patients || [];
   const nameOfPatient = (pid) => {
