@@ -323,6 +323,8 @@ function IncomeModal({ onClose, onSaved, income }){
   const [method, setMethod] = React.useState(editing ? (income.method || PAYMENT_METHODS[0]) : PAYMENT_METHODS[0]);
   const [date, setDate]     = React.useState(editing ? String(income.date || "").slice(0,10) : new Date().toISOString().slice(0,10));
   const [saving, setSaving] = React.useState(false);
+  // «من وين تعرّف علينا» lives on the patient record; null = not touched here.
+  const [sourcePick, setSourcePick] = React.useState(null);
 
   // Debounced patient search.
   React.useEffect(() => {
@@ -376,6 +378,11 @@ function IncomeModal({ onClose, onSaved, income }){
     : 0;
   const remaining = Math.max(0, before + amt - paidN);
   const canSave = !!patient && (amt > 0 || paidN > 0);
+  const savedSource = pid
+    ? (((DATA.patients || []).find(p => (p.patient_id || p.id) === pid) || patient).source || "")
+    : "";
+  const source = sourcePick ?? savedSource;
+  const sourceOptions = Array.from(new Set([...(window.PATIENT_SOURCES || []), savedSource].filter(Boolean)));
 
   function startSettlement() {
     setPackageIds([]); setPackageName(""); setPkgSessions(""); setSessionsCount("");
@@ -402,15 +409,15 @@ function IncomeModal({ onClose, onSaved, income }){
     };
     setSaving(true);
     try {
+      let res;
       if (editing) {
-        await window.KineticData.upsert("manualIncome", {
+        res = await window.KineticData.upsert("manualIncome", {
           income_id: income.income_id || income.id,
           ...payload,
           status: income.status || "active",
         });
-        window.showToast && window.showToast("تم تعديل الواردات", "success");
       } else {
-        await window.KineticData.upsert("manualIncome", {
+        res = await window.KineticData.upsert("manualIncome", {
           income_id: "INC-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,5),
           ...payload,
           created_by: me.auth_uid || me.id || null,
@@ -418,7 +425,14 @@ function IncomeModal({ onClose, onSaved, income }){
           status: "active",
           created_at: new Date().toISOString(),
         });
-        window.showToast && window.showToast("تم تسجيل الواردات", "success");
+      }
+      if (res && res._ok === false) {
+        window.showToast && window.showToast("تعذّر حفظ الواردات: " + (res._error || ""), "error");
+        return;
+      }
+      window.showToast && window.showToast(editing ? "تم تعديل الواردات" : "تم تسجيل الواردات", "success");
+      if (source && source !== savedSource && !(await window.setPatientSource(payload.patient_id, source))) {
+        window.showToast && window.showToast("تم حفظ الواردات، لكن تعذّر حفظ مصدر المعرفة", "error");
       }
       onSaved && onSaved();
       onClose && onClose();
@@ -449,7 +463,7 @@ function IncomeModal({ onClose, onSaved, income }){
               <div className="card" style={{marginTop:6,maxHeight:180,overflowY:"auto",padding:4}}>
                 {results.map(r=>(
                   <button key={r.patient_id||r.id} className="btn btn-ghost" style={{width:"100%",justifyContent:"flex-start",textAlign:"start"}}
-                    onClick={()=>{ setPatient(r); setResults([]); setQuery(""); }}>
+                    onClick={()=>{ setPatient(r); setSourcePick(null); setResults([]); setQuery(""); }}>
                     <span style={{fontWeight:500}}>{r.name}</span>
                   </button>
                 ))}
@@ -459,7 +473,7 @@ function IncomeModal({ onClose, onSaved, income }){
         ) : (
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 12px",background:"var(--blue-50)",border:"1px solid var(--blue-100)",borderRadius:10}}>
             <div style={{fontWeight:600}}>{patient.name}</div>
-            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>{ setPatient(null); setQuery(""); }}>مريض آخر</button>
+            <button className="btn btn-secondary" style={{fontSize:12}} onClick={()=>{ setPatient(null); setSourcePick(null); setQuery(""); }}>مريض آخر</button>
           </div>
         )}
 
@@ -478,6 +492,13 @@ function IncomeModal({ onClose, onSaved, income }){
             </select>
           </Field>
           <Field label="رقم الجلسة"><input className="input" type="number" min="0" placeholder="—" value={sessionNo} onChange={e=>setSessionNo(e.target.value)}/></Field>
+
+          <Field label="من وين تعرّف علينا؟" span={2} hint="يُحفظ في ملف المريض">
+            <select className="input" value={source} disabled={!patient} onChange={e=>setSourcePick(e.target.value)}>
+              <option value="">— اختر المصدر —</option>
+              {sourceOptions.map(s=> <option key={s} value={s}>{s}</option>)}
+            </select>
+          </Field>
 
           <Field label="الباقات (يمكن اختيار أكثر من واحدة)" span={2}>
             <div className="card" style={{maxHeight:168,overflowY:"auto",padding:6,display:"flex",flexDirection:"column",gap:4}}>
