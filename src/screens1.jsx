@@ -2347,7 +2347,7 @@ function Field({ label, children, hint, span = 1, required }) {
 }
 // How the clinic heard about the patient — drives the acquisition-source
 // breakdown in the financial reports. Shared so other screens can reuse it.
-const PATIENT_SOURCES = ["جوجل آدز","أصدقاء","عميل سابق","تيك توك","إنستغرام","فيسبوك","تحويل طبيب"];
+const PATIENT_SOURCES = ["جوجل آدز","أصدقاء","عميل سابق","تيك توك","إنستغرام","فيسبوك","تحويل طبيب","ChatGPT","Banner"];
 window.PATIENT_SOURCES = PATIENT_SOURCES;
 
 function FormPersonal({ form, setField }) {
