@@ -246,20 +246,6 @@ function Dashboard({ go }) {
   }, [periodAppts]);
 
   // ── Handlers ──
-  function handleExportCsv() {
-    const rows = [
-      `البيان,القيمة (الفترة: ${period.label})`,
-      `${labels.patients},${uniquePatients}`,
-      `${labels.appts},${booked.length}/${periodAppts.length}`,
-      `${labels.rev},${periodRevenue}`,
-      `الإيرادات الشهرية,${monthRevenue}`,
-      `مستحقات معلقة,${outstanding}`,
-      `مرضى جدد,${newPatients}`,
-    ];
-    downloadCsv(rows, "dashboard.csv");
-    if (window.showToast) window.showToast("تم تصدير البيانات", "success");
-  }
-
   return (
     <Page>
       <div className="page-head" style={{marginBottom:22}}>
@@ -274,7 +260,6 @@ function Dashboard({ go }) {
               <button key={r} className={range===r?"on":""} onClick={()=>setRange(r)}>{r}</button>
             ))}
           </div>
-          <button className="btn btn-secondary" onClick={handleExportCsv}><I.Download size={14}/> تصدير</button>
           <button className="btn btn-secondary" onClick={()=>setSubOpen(true)}><I.Users size={14}/> نيابة</button>
           <button className="btn btn-blue" onClick={()=>go("appointments")}><I.Plus size={14}/> موعد جديد</button>
         </div>

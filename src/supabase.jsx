@@ -1662,6 +1662,19 @@ async function recordFreePayment(input) {
   return { ok: true, payment_id, receipt_no, amount };
 }
 
+// «من وين تعرّف علينا» set from the income form: update just that column.
+async function setPatientSource(patientId, source) {
+  if (!sb) return false;
+  const { data, error } = await sb.from("patients")
+    .update({ source }).eq("patient_id", patientId).select("patient_id");
+  if (error || !data || !data.length) { console.warn("set patient source failed", error); return false; }
+  window.DATA.patients = (window.DATA.patients || []).map(p =>
+    (p.patient_id || p.id) === patientId ? { ...p, source } : p);
+  window.dispatchEvent(new CustomEvent("kinetic:data-updated", { detail: { table: "patients" } }));
+  return true;
+}
+window.setPatientSource = setPatientSource;
+
 // Add N sessions to a patient's remaining balance. Quick Pay calls this when
 // the cashier sells sessions: it tops up (or creates) the patient's
 // subscription so `total_sessions − used_sessions` grows by n. This is the

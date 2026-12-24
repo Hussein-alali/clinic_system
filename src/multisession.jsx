@@ -38,11 +38,16 @@ function planMethodsOf(plan){
   return raw.map(m => typeof m === "string" ? m : (m.name || "")).filter(Boolean);
 }
 
-// Resolve the therapist id to stamp on a session row.
-function sessionTherapistId(plan){
-  return (plan && plan.therapist_id)
-    || (window.ME && ((DATA.therapists || []).find(t => t.name === window.ME.match) || {}).id)
-    || (window.ME && window.ME.match) || null;
+// Therapist ids stamped on session rows. sessions.therapist_id references
+// therapists.id, so never fall back to a person's name (the DB rejects it).
+function knownTherapistId(v){
+  return (DATA.therapists || []).some(t => t.id === v) ? v : null;
+}
+function myTherapistId(){
+  const mine = String((window.ME && window.ME.match) || "").trim();
+  if (!mine) return null;
+  const t = (DATA.therapists || []).find(x => String(x.name || "").trim() === mine);
+  return t ? t.id : null;
 }
 // Who actually RUNS the session (credited in reports), as opposed to the
 // patient's primary therapist on the plan. When a therapist is logged in we
@@ -51,12 +56,26 @@ function sessionTherapistId(plan){
 function actingTherapistId(plan, appt){
   const me = window.ME;
   if (me && me.scope === "therapist") {
-    const t = (DATA.therapists || []).find(x => x.name === me.match);
-    if (t) return t.id;
-    if (me.match) return me.match;
+    const id = myTherapistId();
+    if (id) return id;
   }
-  if (appt && appt.therapist_id) return appt.therapist_id;
-  return sessionTherapistId(plan);
+  return knownTherapistId(appt && appt.therapist_id)
+    || knownTherapistId(plan && plan.therapist_id)
+    || myTherapistId();
+}
+function sessionSaveError(err){
+  return String(err || "").indexOf("42501") !== -1
+    ? "حسابك لا يملك صلاحية حفظ الجلسات"
+    : (err || "خطأ غير معروف");
+}
+// Status change on the linked appointment. therapist_id is sent along because
+// the database only lets a therapist write rows that carry their own id.
+function setApptStatus(bookingId, patientId, status){
+  const appt = (DATA.appts || []).find(a => (a.booking_id || a.id) === bookingId);
+  return window.KineticData.upsert("appts", {
+    booking_id: bookingId, patient_id: patientId, status,
+    ...(appt && appt.therapist_id ? { therapist_id: appt.therapist_id } : {}),
+  }).catch(e => console.warn("appt status update failed", e));
 }
 
 // ── ConcurrentSessions ────────────────────────────────────────
@@ -100,6 +119,7 @@ function ConcurrentSessions(){
         restored.push({
           id: r.session_id || r.id, p, plan,
           bookingId: r.booking_id || null,
+          therapistId: r.therapist_id || null,
           room: "",
           type: (plan && (plan.name || plan.category)) || "جلسة علاج طبيعي",
           start: r.started_at ? Date.parse(r.started_at) : (r.created_at ? Date.parse(r.created_at) : Date.now()),
@@ -123,12 +143,15 @@ function ConcurrentSessions(){
   // Autosave the in-progress payload (pain, mood, notes, check-offs) a few
   // seconds after the last change, so a mid-session refresh loses nothing.
   const saveTimer = React.useRef(null);
+  const endingRef = React.useRef(new Set()); // sessions being saved as completed
   React.useEffect(() => {
     if (!sessions.length || !window.KineticData) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       for (const s of sessions) {
+        if (endingRef.current.has(s.id)) continue;
         window.KineticData.upsert("sessions", {
+          ...(s.therapistId ? { therapist_id: s.therapistId } : {}),
           session_id: s.id,
           patient_id: s.p.patient_id || s.p.id,
           pain_score: s.pain, mood: s.mood,
@@ -194,8 +217,9 @@ function ConcurrentSessions(){
     const id = "S-"+pid+"-"+Date.now();
     const startedAt = new Date().toISOString();
     const goals = planGoalsOf(plan);
+    const therapistId = actingTherapistId(plan, appt);
     setSessions(ss=>[...ss, {
-      id, p, plan,
+      id, p, plan, therapistId,
       bookingId: appt ? (appt.booking_id || appt.id) : null,
       room: (appt && appt.room) || "",
       type: (plan && (plan.name || plan.category)) || (appt && appt.type) || "جلسة علاج طبيعي",
@@ -212,7 +236,7 @@ function ConcurrentSessions(){
       window.KineticData.upsert("sessions", {
         session_id: id,
         patient_id: pid,
-        therapist_id: actingTherapistId(plan, appt),
+        therapist_id: therapistId,
         treatment_id: plan ? plan.treatment_id : null,
         booking_id: appt ? (appt.booking_id || appt.id) : null,
         date: startedAt.slice(0, 10),
@@ -223,15 +247,12 @@ function ConcurrentSessions(){
         status: "in_progress",
         started_at: startedAt,
         created_at: startedAt,
+      }).then(res => {
+        if (res && res._ok === false && window.showToast)
+          window.showToast("لم تُحفظ الجلسة: " + sessionSaveError(res._error), "error");
       }).catch(e => console.warn("start session persist failed", e));
       // Mirror onto the calendar: the linked appointment goes "in progress".
-      if (appt) {
-        window.KineticData.upsert("appts", {
-          booking_id: appt.booking_id || appt.id,
-          patient_id: pid,
-          status: "قيد التنفيذ",
-        }).catch(e => console.warn("appt in-progress update failed", e));
-      }
+      if (appt) setApptStatus(appt.booking_id || appt.id, pid, "قيد التنفيذ");
     }
     setStarting(null);
     setSelId(id); setPicker(false);
@@ -239,17 +260,24 @@ function ConcurrentSessions(){
 
   // End session — persist the linked session row. The DB trigger updates the
   // plan's completed_sessions; we re-broadcast so every open screen refreshes.
-  const endSession = (id)=> setSessions(ss=>{
-    const done = ss.find(s=>s.id===id);
-    if (done && done.p && window.KineticData) {
+  // The card stays on screen until the database confirms the save, so a
+  // rejected write is visible and nothing typed is lost.
+  const endSession = async (id)=>{
+    const done = sessions.find(s=>s.id===id);
+    if (!done || endingRef.current.has(id)) return;
+    const drop = ()=> setSessions(ss=>ss.filter(s=>s.id!==id));
+    if (!done.p || !window.KineticData) { drop(); return; }
+    endingRef.current.add(id);
+    try {
       const pid = done.p.patient_id || done.p.id;
       const secs = done.paused ? (done.frozen||0) : Math.max(0, Math.floor((Date.now() - done.start)/1000));
+      const therapistId = done.therapistId || actingTherapistId(done.plan, null);
       // Complete the SAME row that was inserted at start — the upsert flips
       // status to 'completed' and the DB trigger bumps the plan counter.
-      window.KineticData.upsert("sessions", {
+      const res = await window.KineticData.upsert("sessions", {
         session_id: done.id,
         patient_id: pid,
-        therapist_id: sessionTherapistId(done.plan),
+        ...(therapistId ? { therapist_id: therapistId } : {}),
         treatment_id: done.plan ? done.plan.treatment_id : null,
         booking_id: done.bookingId || null,
         date: new Date().toISOString().slice(0,10),
@@ -261,20 +289,26 @@ function ConcurrentSessions(){
         session_notes: done.notes || "",
         session_number: done.num || null,
         status: "completed",
-      }).then(() => {
-        // The trigger bumped treatments.completed_sessions — tell the
-        // treatments screens to re-fetch.
-        window.dispatchEvent(new CustomEvent("kinetic:treatments-updated"));
-      }).catch(e => console.warn("endSession persist failed", e));
-      // Completed session closes its appointment on the calendar.
-      if (done.bookingId) {
-        window.KineticData.upsert("appts", {
-          booking_id: done.bookingId, patient_id: pid, status: "مكتمل",
-        }).catch(e => console.warn("appt complete update failed", e));
+      });
+      if (res && res._ok === false) {
+        // Don't let the in-memory copy pose as a saved, completed session.
+        DATA.sessions = (DATA.sessions || []).map(r =>
+          (r.session_id || r.id) === id ? { ...r, status: "in_progress" } : r);
+        window.showToast && window.showToast("لم تُحفظ الجلسة: " + sessionSaveError(res._error), "error");
+        return;
       }
-    }
-    return ss.filter(s=>s.id!==id);
-  });
+      drop();
+      window.showToast && window.showToast("تم حفظ الجلسة في سجل الجلسات", "success");
+      // The trigger bumped treatments.completed_sessions — tell the
+      // treatments screens to re-fetch.
+      window.dispatchEvent(new CustomEvent("kinetic:treatments-updated"));
+      // Completed session closes its appointment on the calendar.
+      if (done.bookingId) setApptStatus(done.bookingId, pid, "مكتمل");
+    } catch (e) {
+      console.warn("endSession persist failed", e);
+      window.showToast && window.showToast("لم تُحفظ الجلسة: " + sessionSaveError(e.message), "error");
+    } finally { endingRef.current.delete(id); }
+  };
 
   const activeIds = new Set(sessions.map(s=>s.p.patient_id || s.p.id));
   const patientOf = (a) => (DATA.patients || []).find(p =>

@@ -3116,6 +3116,7 @@ function finIncomeColumns() {
   return [
     { key: "date", label: "التاريخ", type: "date", width: 11 },
     { key: "patient", label: "المريض", type: "text", width: 16 },
+    { key: "source", label: "من وين تعرّف علينا", type: "text", width: 14 },
     { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 15 },
     { key: "session", label: "رقم الجلسة", type: "number", width: 8, render: r => r.session ? `جلسة ${r.session}` : "—" },
     { key: "package", label: "الباقة", type: "text", width: 13 },
@@ -3129,6 +3130,7 @@ function finIncomeColumns() {
 // Manual income rows recorded in [from,to], optionally narrowed to one provider.
 function finIncomeRows(from, to, provider) {
   const dues = patientDues();
+  const patients = finPatientIndex();
   return (DATA.manualIncome || [])
     .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
     .filter(e => !provider || provider === "all" || (e.provider || "—") === provider)
@@ -3140,6 +3142,7 @@ function finIncomeRows(from, to, provider) {
         patient_id: e.patient_id || null,
         date: String(e.date || e.created_at || "").slice(0, 10),
         patient: e.patient_name || e.patient || "—",
+        source: (patients[e.patient_id] || {}).source || "—",
         provider: e.provider || "—",
         session: e.session_number ?? 0,
         package: e.package_name || "—",
@@ -3308,7 +3311,7 @@ function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary
   const [editInc, setEditInc] = React.useState(null);
   const [busyId, setBusyId] = React.useState("");
   React.useEffect(() => { setPage(1); }, [from, to, provider]);
-  const rows = React.useMemo(() => finIncomeRows(from, to, provider), [from, to, provider, DATA.manualIncome]);
+  const rows = React.useMemo(() => finIncomeRows(from, to, provider), [from, to, provider, DATA.manualIncome, DATA.patients]);
   const columns = finIncomeColumns();
   const totalPaid = rows.reduce((s, r) => s + r.paid, 0);
   function doExport() {
@@ -3502,6 +3505,30 @@ function finSessionsByProvider(sessions, patientById) {
   sessions.forEach(s => { const n = finProviderOf(s, patientById); counts[n] = (counts[n] || 0) + 1; });
   return Object.keys(counts).map(name => ({ id: name, provider: name, sessions: counts[name] }))
     .sort((a, b) => b.sessions - a.sessions);
+}
+// «عدد الجلسات حسب الطبيب / الأخصائي» — same card on daily, monthly and yearly.
+function ProviderCountCard({ rows, title, empty, fileBase, titleAr, filterSummary }) {
+  const [page, setPage] = React.useState(1);
+  const columns = [
+    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 40 },
+    { key: "sessions", label: "عدد الجلسات", type: "number", total: true, width: 20 },
+  ];
+  function doExport() {
+    const ok = exportReportExcel({
+      filename: `${fileBase}.xlsx`, sheetName: titleAr, title: titleAr,
+      filters: filterSummary, columns, rows,
+    });
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
+  }
+  return (
+    <div className="card card-pad" style={{ marginBottom: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
+        <div className="h2">{title}</div>
+        <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
+      </div>
+      <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty={empty} />
+    </div>
+  );
 }
 // Exact full amount, no K/M abbreviation (so واردات 2500 shows "EGP 2,500"
 // and صافي = 2500 - 150 reads "EGP 2,350", not a rounded "EGP 2.4K").
@@ -3703,19 +3730,12 @@ function DailyFinancialReport() {
         <StatCard label="صافي اليوم" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
       </div>
 
-      {byProvider.length > 0 && (
-        <div className="card card-pad" style={{ marginBottom: 18 }}>
-          <div className="h2" style={{ marginBottom: 12 }}>عدد الجلسات حسب الطبيب / الأخصائي (اليوم)</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {byProvider.map(r => (
-              <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--ink-50)", border: "1px solid var(--ink-200)", borderRadius: 999, padding: "6px 12px", fontSize: 12.5 }}>
-                <span style={{ fontWeight: 500 }}>{r.provider}</span>
-                <span className="mono" style={{ fontWeight: 600, color: "var(--blue-700)" }}>{r.sessions}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <ProviderCountCard
+        rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي (اليوم)"
+        empty="لا جلسات في هذا اليوم."
+        fileBase={`تقرير-يومي-${day}-الأخصائيين`} titleAr={`التقرير اليومي — ${day}`}
+        filterSummary={[{ label: "اليوم", value: day }]}
+      />
 
       <FinSourceBreakdown from={day} to={day} />
 
@@ -3776,18 +3796,6 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
     monthly = counts.map((v, i) => ({ label: AR_MONTHS[i].slice(0, 3), v, color: "#7BBDE8" }));
   }
 
-  const columns = [
-    { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 40 },
-    { key: "sessions", label: "عدد الجلسات", type: "number", total: true, width: 20 },
-  ];
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `${fileBase}.xlsx`, sheetName: titleAr, title: titleAr,
-      filters: filterSummary, columns, rows: byProvider,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${byProvider.length} صفًا إلى Excel`, "success");
-  }
-
   return (
     <div>
       <div className="grid-4" style={{ marginBottom: 18 }}>
@@ -3806,13 +3814,11 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
 
       <FinSourceBreakdown from={from} to={to} />
 
-      <div className="card card-pad">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
-          <div className="h2">عدد الجلسات حسب الطبيب / الأخصائي</div>
-          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
-        </div>
-        <ReportTable columns={columns} rows={byProvider} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
-      </div>
+      <ProviderCountCard
+        rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي"
+        empty="لا جلسات ضمن الفترة المحددة."
+        fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary}
+      />
 
       <IncomeReportCard from={from} to={to} provider={provider} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
 
