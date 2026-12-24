@@ -4,96 +4,7 @@
 // خطط العلاج + جلسات العلاج
 
 // ── Utilities ─────────────────────────────────────────────────
-function downloadCsv(rows, filename) {
-  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
-}
 
-// ── Excel export (styled, RTL, Arabic-safe) ───────────────────
-// Builds a professional workbook from the ALREADY-FILTERED report rows:
-// clinic name, report title, generated date, active filters, bold header
-// band, bordered table, column widths, number/currency formats, and a
-// totals row. Uses the xlsx-js-style global loaded in index.html. Handles
-// thousands of rows (a single aoa_to_sheet + writeFile, no per-render DOM).
-//
-// columns: [{ key, label, type?: 'text'|'number'|'currency'|'date', total?, width? }]
-function exportReportExcel({ filename, sheetName = "التقرير", title, filters = [], columns = [], rows = [] }) {
-  const XLSX = window.XLSX;
-  if (!XLSX || !XLSX.utils) {
-    window.showToast && window.showToast("مكتبة Excel غير محمّلة — تحقق من الاتصال", "error");
-    return false;
-  }
-  const clinic = (window.CLINIC && window.CLINIC.name) || "العيادة";
-  const genDate = new Date().toLocaleString("ar-EG-u-nu-latn");
-  const nCols = Math.max(columns.length, 1);
-
-  const aoa = [];
-  aoa.push([clinic]);
-  aoa.push([title || sheetName]);
-  aoa.push([`تاريخ الإنشاء: ${genDate}`]);
-  const filterRow = filters.length ? aoa.length : -1;
-  if (filters.length) aoa.push(["عوامل التصفية:  " + filters.map(f => `${f.label}: ${f.value}`).join("   |   ")]);
-  aoa.push([]);                                   // spacer
-  const headerRowIdx = aoa.length;
-  aoa.push(columns.map(c => c.label));
-  const dataStart = aoa.length;
-  rows.forEach(r => aoa.push(columns.map(c => {
-    const v = r[c.key];
-    if (v == null) return "";
-    if ((c.type === "number" || c.type === "currency")) { const n = Number(v); return Number.isFinite(n) ? n : v; }
-    return v;
-  })));
-  const hasTotals = columns.some(c => c.total);
-  let totalsRowIdx = -1;
-  if (hasTotals && rows.length) {
-    totalsRowIdx = aoa.length;
-    aoa.push(columns.map((c, i) => {
-      if (i === 0) return "الإجمالي";
-      if (c.total) return rows.reduce((s, r) => s + (Number(r[c.key]) || 0), 0);
-      return "";
-    }));
-  }
-
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!merges"] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: nCols - 1 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: nCols - 1 } },
-    { s: { r: 2, c: 0 }, e: { r: 2, c: nCols - 1 } },
-  ];
-  if (filterRow >= 0) ws["!merges"].push({ s: { r: filterRow, c: 0 }, e: { r: filterRow, c: nCols - 1 } });
-  ws["!cols"] = columns.map(c => ({ wch: Math.max(12, (c.label || "").length + 2, c.width || 0) }));
-  ws["!views"] = [{ RTL: true }];
-
-  const bd = { style: "thin", color: { rgb: "FFD0D7DE" } };
-  const borders = { top: bd, bottom: bd, left: bd, right: bd };
-  const range = XLSX.utils.decode_range(ws["!ref"]);
-  for (let R = range.s.r; R <= range.e.r; R++) {
-    for (let C = range.s.c; C <= range.e.c; C++) {
-      const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
-      if (!cell) continue;
-      if (R === 0) cell.s = { font: { bold: true, sz: 16, color: { rgb: "FF1E4A6E" } }, alignment: { horizontal: "center" } };
-      else if (R === 1) cell.s = { font: { bold: true, sz: 13, color: { rgb: "FF2E4458" } }, alignment: { horizontal: "center" } };
-      else if (R === 2 || R === filterRow) cell.s = { font: { sz: 10, color: { rgb: "FF647686" } }, alignment: { horizontal: "center", wrapText: true } };
-      else if (R === headerRowIdx) cell.s = { font: { bold: true, color: { rgb: "FFFFFFFF" } }, fill: { fgColor: { rgb: "FF3A7FB5" } }, alignment: { horizontal: "center" }, border: borders };
-      else if (R >= dataStart) {
-        const col = columns[C] || {};
-        const numeric = col.type === "number" || col.type === "currency";
-        cell.s = { border: borders, alignment: { horizontal: numeric ? "left" : "right", vertical: "center" } };
-        if (R === totalsRowIdx) { cell.s.font = { bold: true }; cell.s.fill = { fgColor: { rgb: "FFEEF2F6" } }; }
-        if (typeof cell.v === "number") cell.z = col.type === "currency" ? '#,##0 "EGP"' : "#,##0";
-      }
-    }
-  }
-  ws["!rows"] = [{ hpt: 24 }, { hpt: 20 }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, String(sheetName).slice(0, 31));
-  XLSX.writeFile(wb, filename || "report.xlsx");
-  return true;
-}
 
 function Treatments({ go }) {
   window.useDataVersion && window.useDataVersion();
@@ -1454,13 +1365,6 @@ function Payments({ go }) {
   const stats = payload.stats;
   const totalPages = Math.max(1, Math.ceil((payload.count||0) / PAGE_SIZE));
 
-  const exportCsv = () => {
-    const rows=["الفاتورة,المريض,التاريخ,المبلغ,مدفوع,الطريقة,الحالة",
-      ...filtered.map(p=>`${p.id||p.invoice_id},${p.patient||""},${p.date||""},${p.amount||0},${p.paid||0},${p.method||""},${p.status||""}`)];
-    downloadCsv(rows, "payments.csv");
-    if(window.showToast)window.showToast("تم تصدير الفواتير","success");
-  };
-
   return (
     <Page>
       <div className="page-head">
@@ -1470,7 +1374,6 @@ function Payments({ go }) {
           <div className="muted" style={{fontSize:13.5,marginTop:4}}>نقدي، بطاقة، إنستاباي، فودافون كاش، تحويل بنكي</div>
         </div>
         <div className="page-actions">
-          <button className="btn btn-secondary" onClick={exportCsv}><I.Download size={14}/> تصدير</button>
           <button className="btn btn-blue" onClick={()=>setSelected({mode:"new"})}><I.Plus size={14}/> فاتورة جديدة</button>
         </div>
       </div>
@@ -1562,18 +1465,9 @@ function Payments({ go }) {
                       <td><PayBadge s={p.status}/></td>
                       <td onClick={e=>e.stopPropagation()}>
                         <button className="btn btn-ghost btn-icon" title="عرض" onClick={()=>setSelected(p)}><I.Eye size={13}/></button>
-                        <button className="btn btn-ghost btn-icon" title="تحميل" onClick={()=>{
-                          const rows=["الفاتورة,المريض,التاريخ,المبلغ,مدفوع,الطريقة,الحالة",`${p.id},${p.patient},${p.date},${p.amount},${p.paid},${p.method},${p.status}`];
-                          downloadCsv(rows, `invoice-${p.id}.csv`);
-                        }}><I.Download size={13}/></button>
                         <RowMenu size={13} items={[
                           { label:"عرض التفاصيل", icon:<I.Eye size={13}/>, onClick:()=>setSelected(p) },
                           { label:"طباعة", icon:<I.Print size={13}/>, onClick:()=>window.print() },
-                          { label:"تصدير CSV", icon:<I.Download size={13}/>, onClick:()=>{
-                            const rows=["الفاتورة,المريض,التاريخ,المبلغ,مدفوع,الطريقة,الحالة",`${p.id},${p.patient},${p.date},${p.amount},${p.paid},${p.method},${p.status}`];
-                            downloadCsv(rows, `invoice-${p.id}.csv`);
-                            if(window.showToast)window.showToast("تم تصدير الفاتورة","success");
-                          }},
                           { label:"حذف", icon:<I.X size={13}/>, danger:true, onClick:async ()=>{
                             if (!window.confirm(`حذف الفاتورة ${p.id}؟`)) return;
                             try {
@@ -1669,11 +1563,6 @@ function InvoiceModal({ invoice, onClose }) {
     <Modal open onClose={onClose} title={`فاتورة ${invoice.id}`} width={680}
       footer={<>
         <button className="btn btn-secondary" onClick={()=>window.print()}><I.Print size={13}/> طباعة</button>
-        <button className="btn btn-secondary" onClick={()=>{
-          const rows=["البند,الكمية,السعر",`${lineDesc},1,${invoice.amount}`];
-          downloadCsv(rows, `invoice-${invoice.id}.csv`);
-          if(window.showToast)window.showToast("تم تحميل الفاتورة","success");
-        }}><I.Download size={13}/> تحميل PDF</button>
         <button className="btn btn-blue" disabled={!waPhone} onClick={()=>{
           window.open(`https://wa.me/${waPhone}?text=فاتورة+${invoice.id}+بمبلغ+${invoice.amount}+جنيه+مصري`,"_blank");
         }}><I.Send size={13}/> Send via واتساب</button>
@@ -2483,24 +2372,10 @@ function QuickPaymentReceipt({ r, onClose }) {
     (window.printHTML || (()=>{}))(`إيصال ${r.receipt_no}`, body);
   }
 
-  function downloadCsv() {
-    const rows = [
-      "البند,المبلغ",
-      ...r.allocations.map(a => `"${(a.label||a.type+" "+a.id).replace(/"/g,'""')}",${Number(a.amount||0)}`),
-      `"الإجمالي المدفوع",${Number(r.amount||0)}`,
-    ];
-    const blob = new Blob([rows.join("\n")], { type:"text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = `${r.receipt_no || "receipt"}.csv`; a.click();
-    URL.revokeObjectURL(url);
-  }
-
   return (
     <Modal open onClose={onClose} title={`إيصال ${r.receipt_no || ""}`} width={600}
       footer={<>
         <button className="btn btn-ghost" onClick={onClose}>إغلاق</button>
-        <button className="btn btn-secondary" onClick={downloadCsv}><I.Download size={13}/> تحميل CSV</button>
         <button className="btn btn-blue" onClick={printReceipt}><I.Print size={13}/> طباعة / PDF</button>
       </>}>
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
@@ -3254,7 +3129,7 @@ function finActionsColumn(onEdit, onDelete, busyId) {
 
 // Shared card: the period's expenses as a proper table (date / item / method /
 // by / amount) with Excel export, plus per-row edit + delete.
-function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
+function ExpensesReportCard({ from, to }) {
   const [page, setPage] = React.useState(1);
   const [editExp, setEditExp] = React.useState(null);
   const [busyId, setBusyId] = React.useState("");
@@ -3262,13 +3137,6 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
   const rows = React.useMemo(() => finExpenseRows(from, to), [from, to, DATA.expenses]);
   const columns = finExpenseColumns();
   const total = rows.reduce((s, r) => s + r.amount, 0);
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `${fileBase}-مصروفات.xlsx`, sheetName: "المصروفات",
-      title: `${titleAr} — المصروفات`, filters: filterSummary || [], columns, rows,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} مصروفًا إلى Excel`, "success");
-  }
   async function onDelete(r) {
     if (!window.confirm(`حذف مصروف «${r.item}» بمبلغ ${finFmtK(r.amount)}؟`)) return;
     if (!window.KineticData) return;
@@ -3288,7 +3156,6 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
         <div className="h2">المصروفات / المدفوعات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· إجمالي {finFmtK(total)}</span></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="badge b-amber">{rows.length}</span>
-          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
         </div>
       </div>
       <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا مصروفات مسجّلة في هذه الفترة." />
@@ -3306,7 +3173,7 @@ function ExpensesReportCard({ from, to, fileBase, titleAr, filterSummary }) {
 // provider / session # / package / sessions / amount / paid / remaining /
 // method, with an add button, per-row edit + delete (via IncomeModal), and
 // Excel export. Replaces the old auto-from-sessions table.
-function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary }) {
+function IncomeReportCard({ from, to, provider }) {
   const [page, setPage] = React.useState(1);
   const [editInc, setEditInc] = React.useState(null);
   const [busyId, setBusyId] = React.useState("");
@@ -3314,13 +3181,6 @@ function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary
   const rows = React.useMemo(() => finIncomeRows(from, to, provider), [from, to, provider, DATA.manualIncome, DATA.patients]);
   const columns = finIncomeColumns();
   const totalPaid = rows.reduce((s, r) => s + r.paid, 0);
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `${fileBase}-تفاصيل-الجلسات.xlsx`, sheetName: "تفاصيل الجلسات",
-      title: `${titleAr} — تفاصيل الجلسات`, filters: filterSummary || [], columns, rows,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
-  }
   async function onDelete(r) {
     if (!window.confirm(`حذف سجل «${r.patient}» بمبلغ ${finFmtK(r.amount)}؟`)) return;
     if (!window.KineticData) return;
@@ -3349,7 +3209,6 @@ function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary
         <div className="h2">تفاصيل الجلسات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· محصّل {finFmtK(totalPaid)}</span></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="badge b-green">{rows.length}</span>
-          <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
         </div>
       </div>
       <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا سجلات في هذه الفترة. اضغط «تسجيل الواردات» في الأعلى لإدخالها يدويًا." />
@@ -3364,19 +3223,12 @@ function IncomeReportCard({ from, to, provider, fileBase, titleAr, filterSummary
 // Shared session detail table (date / patient / provider / session # / package /
 // amount / paid / due / method) with Excel export and per-row edit + delete.
 // Used by the daily, monthly and yearly reports so all three behave the same.
-function SessionDetailTable({ rows, fileBase, titleAr, filterSummary, title = "تفاصيل الجلسات" }) {
+function SessionDetailTable({ rows, title = "تفاصيل الجلسات" }) {
   const [page, setPage] = React.useState(1);
   const [editRow, setEditRow] = React.useState(null);
   const [busyId, setBusyId] = React.useState("");
   React.useEffect(() => { setPage(1); }, [rows]);
   const columns = finSessionColumns();
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `${fileBase}-جلسات.xlsx`, sheetName: "تفاصيل الجلسات",
-      title: `${titleAr} — تفاصيل الجلسات`, filters: filterSummary || [], columns, rows,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
-  }
   async function onDelete(r) {
     if (!window.confirm(`حذف جلسة ${r.patient}${r.session ? ` (جلسة ${r.session})` : ""} بتاريخ ${r.date}؟`)) return;
     if (!window.KineticData) return;
@@ -3395,7 +3247,6 @@ function SessionDetailTable({ rows, fileBase, titleAr, filterSummary, title = "�
     <div className="card card-pad" style={{ marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
         <div className="h2">{title}</div>
-        <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
       </div>
       <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا جلسات ضمن الفترة المحددة." />
       {editRow && <SessionEditModal row={editRow} onClose={() => setEditRow(null)} onSaved={() => setEditRow(null)} />}
@@ -3507,24 +3358,16 @@ function finSessionsByProvider(sessions, patientById) {
     .sort((a, b) => b.sessions - a.sessions);
 }
 // «عدد الجلسات حسب الطبيب / الأخصائي» — same card on daily, monthly and yearly.
-function ProviderCountCard({ rows, title, empty, fileBase, titleAr, filterSummary }) {
+function ProviderCountCard({ rows, title, empty }) {
   const [page, setPage] = React.useState(1);
   const columns = [
     { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 40 },
     { key: "sessions", label: "عدد الجلسات", type: "number", total: true, width: 20 },
   ];
-  function doExport() {
-    const ok = exportReportExcel({
-      filename: `${fileBase}.xlsx`, sheetName: titleAr, title: titleAr,
-      filters: filterSummary, columns, rows,
-    });
-    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
-  }
   return (
     <div className="card card-pad" style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
         <div className="h2">{title}</div>
-        <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}><I.Download size={14} /> تصدير Excel</button>
       </div>
       <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty={empty} />
     </div>
@@ -3733,22 +3576,16 @@ function DailyFinancialReport() {
       <ProviderCountCard
         rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي (اليوم)"
         empty="لا جلسات في هذا اليوم."
-        fileBase={`تقرير-يومي-${day}-الأخصائيين`} titleAr={`التقرير اليومي — ${day}`}
-        filterSummary={[{ label: "اليوم", value: day }]}
       />
 
       <FinSourceBreakdown from={day} to={day} />
 
       <IncomeReportCard
         from={day} to={day} provider={provider}
-        fileBase={`تقرير-يومي-${day}`} titleAr={`التقرير اليومي — ${day}`}
-        filterSummary={[{ label: "اليوم", value: day }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
       />
 
       <ExpensesReportCard
         from={day} to={day}
-        fileBase={`تقرير-يومي-${day}`} titleAr={`التقرير اليومي — ${day}`}
-        filterSummary={[{ label: "اليوم", value: day }]}
       />
     </div>
   );
@@ -3769,7 +3606,7 @@ function finYearOptions() {
 // Shared body for the monthly + yearly reports: income / expenses / net /
 // total-sessions stat cards, an optional per-month sessions bar chart, and a
 // per-provider session-count table with Excel export.
-function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fileBase, titleAr, filterSummary }) {
+function PeriodFinancialSummary({ from, to, provider, patientById, perMonth }) {
   const [page, setPage] = React.useState(1);
   React.useEffect(() => { setPage(1); }, [from, to, provider]);
 
@@ -3817,12 +3654,11 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth, fil
       <ProviderCountCard
         rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي"
         empty="لا جلسات ضمن الفترة المحددة."
-        fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary}
       />
 
-      <IncomeReportCard from={from} to={to} provider={provider} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
+      <IncomeReportCard from={from} to={to} provider={provider} />
 
-      <ExpensesReportCard from={from} to={to} fileBase={fileBase} titleAr={titleAr} filterSummary={filterSummary} />
+      <ExpensesReportCard from={from} to={to} />
     </div>
   );
 }
@@ -3865,8 +3701,6 @@ function MonthlyFinancialReport() {
       </div>
       <PeriodFinancialSummary
         from={from} to={to} provider={provider} patientById={patientById} perMonth={false}
-        fileBase={`تقرير-شهري-${year}-${mm}`} titleAr={`التقرير الشهري — ${AR_MONTHS[month - 1]} ${year}`}
-        filterSummary={[{ label: "الشهر", value: `${AR_MONTHS[month - 1]} ${year}` }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
       />
     </div>
   );
@@ -3900,8 +3734,6 @@ function YearlyFinancialReport() {
       </div>
       <PeriodFinancialSummary
         from={from} to={to} provider={provider} patientById={patientById} perMonth={true}
-        fileBase={`تقرير-سنوي-${year}`} titleAr={`التقرير السنوي — ${year}`}
-        filterSummary={[{ label: "السنة", value: String(year) }, ...(provider !== "all" ? [{ label: "الطبيب/الأخصائي", value: provider }] : [])]}
       />
     </div>
   );
@@ -6313,10 +6145,10 @@ function PatientBills() {
       <div className="card" style={{overflow:"hidden"}}>
         <div className="tbl-scroll">
         <table className="tbl">
-          <thead><tr><th>فاتورة</th><th>التاريخ</th><th>البند</th><th>المبلغ</th><th>الطريقة</th><th>الحالة</th><th></th></tr></thead>
+          <thead><tr><th>فاتورة</th><th>التاريخ</th><th>البند</th><th>المبلغ</th><th>الطريقة</th><th>الحالة</th></tr></thead>
           <tbody>
             {bills.length===0 && (
-              <tr><td colSpan={7}><EmptyState icon={<I.FileText size={22}/>} title="لا فواتير بعد" body="ستظهر فواتيرك هنا بعد أول عملية دفع."/></td></tr>
+              <tr><td colSpan={6}><EmptyState icon={<I.FileText size={22}/>} title="لا فواتير بعد" body="ستظهر فواتيرك هنا بعد أول عملية دفع."/></td></tr>
             )}
             {bills.map(b=>(
               <tr key={b.id}>
@@ -6326,11 +6158,6 @@ function PatientBills() {
                 <td className="mono" style={{fontWeight:600}}>EGP {b.amount.toLocaleString("en-US")}</td>
                 <td>{b.method}</td>
                 <td><PayBadge s={b.status}/></td>
-                <td><button className="btn btn-ghost btn-icon" onClick={()=>{
-                  const rows=["الفاتورة,التاريخ,البند,المبلغ,الطريقة,الحالة",`${b.id},${b.date},${b.desc},${b.amount},${b.method},${b.status}`];
-                  downloadCsv(rows, `${b.id}.csv`);
-                  if(window.showToast)window.showToast("تم تحميل الفاتورة","success");
-                }}><I.Download size={13}/></button></td>
               </tr>
             ))}
           </tbody>

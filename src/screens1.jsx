@@ -4,13 +4,6 @@
 // Admin Dashboard
 
 // ── File-local utilities ───────────────────────────────────────
-function downloadCsv(rows, filename) {
-  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
-}
 
 function buildWhatsAppUrl(phone, msg) {
   return `https://wa.me/${(phone || "").replace(/\D/g, "")}?text=${encodeURIComponent(msg || "")}`;
@@ -1164,13 +1157,6 @@ function PatientDetail({ p: pIn, onBack, go }) {
               <RowMenu size={15} items={[
                 ...(mayEdit ? [{ label:"تعديل", icon:<I.Edit size={13}/>, onClick:()=>setEditOpen(true) }] : []),
                 { label:"طباعة الملف", icon:<I.Print size={13}/>, onClick:()=>window.print() },
-                // CSV embeds the file number — withheld from the read-only therapist.
-                ...(!isTherapist ? [{ label:"تصدير CSV", icon:<I.Download size={13}/>, onClick:()=>{
-                  const rows=["ID,الاسم,الهاتف,العمر,التشخيص,الحالة",`${p.id},${p.name},${p.phone},${p.age},${p.diag||""},${p.status||""}`];
-                  const blob=new Blob([rows.join("\n")],{type:"text/csv;charset=utf-8;"});
-                  const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`${p.id}.csv`;a.click();URL.revokeObjectURL(url);
-                  if(window.showToast)window.showToast("تم تصدير الملف","success");
-                }}] : []),
                 ...(!isTherapist ? [{ label:"إرسال واتساب", icon:<I.WhatsApp size={13}/>, onClick:()=>window.open(buildWhatsAppUrl(p.phone, `مرحبًا+${p.name}`),"_blank") }] : []),
                 ...(mayEdit ? [{ label:"حذف المريض", icon:<I.X size={13}/>, danger:true, onClick:async ()=>{
                   if (!window.confirm(`حذف ملف ${p.name}؟ لا يمكن التراجع.`)) return;
@@ -1250,13 +1236,8 @@ function PatientDetail({ p: pIn, onBack, go }) {
             <div className="h3" style={{marginBottom:12}}>إجراءات سريعة</div>
             <div style={{display:"flex",flexDirection:"column",gap:6}}>
               <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>window.print()}><I.FileText size={14}/> إنشاء تقرير تقدّم</button>
-              {/* Therapist is read-only and must not contact the patient or export the file number. */}
+              {/* Therapist is read-only and must not contact the patient. */}
               {!isTherapist && <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>window.open(buildWhatsAppUrl(p.phone, `تذكير+موعدك+غدًا+الساعة+09:00`),"_blank")}><I.Send size={14}/> إرسال تذكير</button>}
-              {!isTherapist && <button className="btn btn-secondary" style={{justifyContent:"flex-start"}} onClick={()=>{
-                const rows = ["الاسم,رقم الملف,التشخيص,الطبيب,الأخصائي", `${p.name},${p.id},${p.diag},${p.dr},${p.th}`];
-                downloadCsv(rows, `patient-${p.id}.csv`);
-                if (window.showToast) window.showToast("تم تصدير السجل الطبي", "success");
-              }}><I.Download size={14}/> تصدير السجل الطبي</button>}
             </div>
           </div>
         </div>
@@ -2110,7 +2091,7 @@ function PatientInvoices({ p }) {
       </div>
       <div className="tbl-scroll">
       <table className="tbl">
-        <thead><tr><th>فاتورة</th><th>التاريخ</th><th>المبلغ</th><th>مدفوع</th><th>الطريقة</th><th>الحالة</th><th></th></tr></thead>
+        <thead><tr><th>فاتورة</th><th>التاريخ</th><th>المبلغ</th><th>مدفوع</th><th>الطريقة</th><th>الحالة</th></tr></thead>
         <tbody>
           {invoices.length ? invoices.map(inv=>(
             <tr key={inv.id}>
@@ -2120,13 +2101,8 @@ function PatientInvoices({ p }) {
               <td className="mono">EGP {inv.paid.toLocaleString("en-US")}</td>
               <td>{inv.method}</td>
               <td><PayBadge s={inv.status}/></td>
-              <td><button className="btn btn-ghost btn-icon" onClick={()=>{
-                const rows = ["فاتورة,التاريخ,المبلغ,مدفوع,الطريقة,الحالة", `${inv.id},${inv.date},${inv.amount},${inv.paid},${inv.method},${inv.status}`];
-                downloadCsv(rows, `${inv.id}.csv`);
-                if (window.showToast) window.showToast("تم تحميل الفاتورة", "success");
-              }}><I.Download size={13}/></button></td>
             </tr>
-          )) : <tr><td colSpan={7}><EmptyState icon={<I.FileText size={22}/>} title="لا توجد فواتير بعد" body="invoices appear here once you create them or a جلسة is checked out."/></td></tr>}
+          )) : <tr><td colSpan={6}><EmptyState icon={<I.FileText size={22}/>} title="لا توجد فواتير بعد" body="invoices appear here once you create them or a جلسة is checked out."/></td></tr>}
         </tbody>
       </table>
       </div>
