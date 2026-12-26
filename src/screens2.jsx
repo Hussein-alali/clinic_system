@@ -3066,7 +3066,7 @@ function finActionsColumn(onEdit, onDelete, busyId) {
 
 // Shared card: the period's expenses as a proper table (date / item / method /
 // by / amount) with Excel export, plus per-row edit + delete.
-function ExpensesReportCard({ from, to }) {
+function ExpensesReportCard({ from, to, meta }) {
   const [page, setPage] = React.useState(1);
   const [editExp, setEditExp] = React.useState(null);
   const [busyId, setBusyId] = React.useState("");
@@ -3093,6 +3093,7 @@ function ExpensesReportCard({ from, to }) {
         <div className="h2">المصروفات / المدفوعات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· إجمالي {finFmtK(total)}</span></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="badge b-amber">{rows.length}</span>
+          <FinExportButton meta={meta} sheetName="المصروفات والمدفوعات" columns={columns} rows={rows} />
         </div>
       </div>
       <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا مصروفات مسجّلة في هذه الفترة." />
@@ -3110,7 +3111,7 @@ function ExpensesReportCard({ from, to }) {
 // provider / session # / package / sessions / amount / paid / remaining /
 // method, with an add button, per-row edit + delete (via IncomeModal), and
 // Excel export. Replaces the old auto-from-sessions table.
-function IncomeReportCard({ from, to, provider }) {
+function IncomeReportCard({ from, to, provider, meta }) {
   const [page, setPage] = React.useState(1);
   const [editInc, setEditInc] = React.useState(null);
   const [busyId, setBusyId] = React.useState("");
@@ -3146,6 +3147,7 @@ function IncomeReportCard({ from, to, provider }) {
         <div className="h2">تفاصيل الجلسات <span className="muted" style={{ fontSize: 12.5, fontWeight: 400 }}>· محصّل {finFmtK(totalPaid)}</span></div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="badge b-green">{rows.length}</span>
+          <FinExportButton meta={meta} sheetName="تفاصيل الجلسات" columns={columns} rows={rows} provider={provider} />
         </div>
       </div>
       <ReportTable columns={tableColumns} rows={rows} page={page} setPage={setPage} empty="لا سجلات في هذه الفترة. اضغط «تسجيل الواردات» في الأعلى لإدخالها يدويًا." />
@@ -3303,8 +3305,108 @@ function finSessionsByProvider(entries) {
   return Object.keys(counts).map(name => ({ id: name, provider: name, sessions: counts[name] }))
     .sort((a, b) => b.sessions - a.sessions);
 }
+// ── Excel export (styled, RTL, Arabic-safe) ───────────────────
+// Builds a professional workbook from the ALREADY-FILTERED report rows:
+// clinic name, report title, generated date, active filters, bold header
+// band, bordered table, column widths, number/currency formats, and a
+// totals row. Uses the xlsx-js-style global loaded in index.html. Handles
+// thousands of rows (a single aoa_to_sheet + writeFile, no per-render DOM).
+//
+// columns: [{ key, label, type?: 'text'|'number'|'currency'|'date', total?, width? }]
+function exportReportExcel({ filename, sheetName = "التقرير", title, filters = [], columns = [], rows = [] }) {
+  const XLSX = window.XLSX;
+  if (!XLSX || !XLSX.utils) {
+    window.showToast && window.showToast("مكتبة Excel غير محمّلة — تحقق من الاتصال", "error");
+    return false;
+  }
+  const clinic = (window.CLINIC && window.CLINIC.name) || "العيادة";
+  const genDate = new Date().toLocaleString("ar-EG-u-nu-latn");
+  const nCols = Math.max(columns.length, 1);
+
+  const aoa = [];
+  aoa.push([clinic]);
+  aoa.push([title || sheetName]);
+  aoa.push([`تاريخ الإنشاء: ${genDate}`]);
+  const filterRow = filters.length ? aoa.length : -1;
+  if (filters.length) aoa.push(["عوامل التصفية:  " + filters.map(f => `${f.label}: ${f.value}`).join("   |   ")]);
+  aoa.push([]);                                   // spacer
+  const headerRowIdx = aoa.length;
+  aoa.push(columns.map(c => c.label));
+  const dataStart = aoa.length;
+  rows.forEach(r => aoa.push(columns.map(c => {
+    const v = r[c.key];
+    if (v == null) return "";
+    if ((c.type === "number" || c.type === "currency")) { const n = Number(v); return Number.isFinite(n) ? n : v; }
+    return v;
+  })));
+  const hasTotals = columns.some(c => c.total);
+  let totalsRowIdx = -1;
+  if (hasTotals && rows.length) {
+    totalsRowIdx = aoa.length;
+    aoa.push(columns.map((c, i) => {
+      if (i === 0) return "الإجمالي";
+      if (c.total) return rows.reduce((s, r) => s + (Number(r[c.key]) || 0), 0);
+      return "";
+    }));
+  }
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: nCols - 1 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: nCols - 1 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: nCols - 1 } },
+  ];
+  if (filterRow >= 0) ws["!merges"].push({ s: { r: filterRow, c: 0 }, e: { r: filterRow, c: nCols - 1 } });
+  ws["!cols"] = columns.map(c => ({ wch: Math.max(12, (c.label || "").length + 2, c.width || 0) }));
+  ws["!views"] = [{ RTL: true }];
+
+  const bd = { style: "thin", color: { rgb: "FFD0D7DE" } };
+  const borders = { top: bd, bottom: bd, left: bd, right: bd };
+  const range = XLSX.utils.decode_range(ws["!ref"]);
+  for (let R = range.s.r; R <= range.e.r; R++) {
+    for (let C = range.s.c; C <= range.e.c; C++) {
+      const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+      if (!cell) continue;
+      if (R === 0) cell.s = { font: { bold: true, sz: 16, color: { rgb: "FF1E4A6E" } }, alignment: { horizontal: "center" } };
+      else if (R === 1) cell.s = { font: { bold: true, sz: 13, color: { rgb: "FF2E4458" } }, alignment: { horizontal: "center" } };
+      else if (R === 2 || R === filterRow) cell.s = { font: { sz: 10, color: { rgb: "FF647686" } }, alignment: { horizontal: "center", wrapText: true } };
+      else if (R === headerRowIdx) cell.s = { font: { bold: true, color: { rgb: "FFFFFFFF" } }, fill: { fgColor: { rgb: "FF3A7FB5" } }, alignment: { horizontal: "center" }, border: borders };
+      else if (R >= dataStart) {
+        const col = columns[C] || {};
+        const numeric = col.type === "number" || col.type === "currency";
+        cell.s = { border: borders, alignment: { horizontal: numeric ? "left" : "right", vertical: "center" } };
+        if (R === totalsRowIdx) { cell.s.font = { bold: true }; cell.s.fill = { fgColor: { rgb: "FFEEF2F6" } }; }
+        if (typeof cell.v === "number") cell.z = col.type === "currency" ? '#,##0 "EGP"' : "#,##0";
+      }
+    }
+  }
+  ws["!rows"] = [{ hpt: 24 }, { hpt: 20 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, String(sheetName).slice(0, 31));
+  XLSX.writeFile(wb, filename || "report.xlsx");
+  return true;
+}
+
+// The button at the left corner of every report box: saves that box's rows,
+// as currently filtered, to its own Excel file.
+// meta = { fileBase, titleAr, filters } for the period on screen.
+function FinExportButton({ meta, sheetName, columns, rows, provider }) {
+  function doExport() {
+    const filters = provider && provider !== "all"
+      ? [...meta.filters, { label: "الطبيب / الأخصائي", value: provider }]
+      : meta.filters;
+    const ok = exportReportExcel({
+      filename: `${meta.fileBase}-${sheetName.replace(/ /g, "-")}.xlsx`, sheetName,
+      title: `${meta.titleAr} — ${sheetName}`, filters, columns, rows,
+    });
+    if (ok && window.showToast) window.showToast(`تم تصدير ${rows.length} صفًا إلى Excel`, "success");
+  }
+  return <button className="btn btn-blue" onClick={doExport} style={{ whiteSpace: "nowrap" }}>تصدير Excel</button>;
+}
+
 // «عدد الجلسات حسب الطبيب / الأخصائي» — same card on daily, monthly and yearly.
-function ProviderCountCard({ rows, title, empty }) {
+function ProviderCountCard({ rows, title, empty, meta, provider }) {
   const [page, setPage] = React.useState(1);
   const columns = [
     { key: "provider", label: "الطبيب / الأخصائي", type: "text", width: 40 },
@@ -3314,6 +3416,7 @@ function ProviderCountCard({ rows, title, empty }) {
     <div className="card card-pad" style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
         <div className="h2">{title}</div>
+        <FinExportButton meta={meta} sheetName="الجلسات حسب الأخصائي" columns={columns} rows={rows} provider={provider} />
       </div>
       <ReportTable columns={columns} rows={rows} page={page} setPage={setPage} empty={empty} />
     </div>
@@ -3338,14 +3441,20 @@ function finSourcesInRange(from, to) {
 }
 
 // Chips card showing where the period's new patients came from.
-function FinSourceBreakdown({ from, to }) {
+function FinSourceBreakdown({ from, to, meta }) {
   const rows = finSourcesInRange(from, to);
   const total = rows.reduce((s, r) => s + r.count, 0);
   return (
     <div className="card card-pad" style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, gap: 10, flexWrap: "wrap" }}>
         <div className="h2">مصادر المرضى الجدد (عرفونا من)</div>
-        <span className="muted" style={{ fontSize: 12.5 }}>{total.toLocaleString("en-US")} مريض جديد في الفترة</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="muted" style={{ fontSize: 12.5 }}>{total.toLocaleString("en-US")} مريض جديد في الفترة</span>
+          <FinExportButton meta={meta} sheetName="مصادر المرضى" rows={rows} columns={[
+            { key: "source", label: "المصدر", type: "text", width: 30 },
+            { key: "count", label: "عدد المرضى", type: "number", total: true, width: 16 },
+          ]} />
+        </div>
       </div>
       {total === 0 ? (
         <div className="muted" style={{ fontSize: 13, padding: "16px 0", textAlign: "center" }}>لا مرضى جدد مسجّلين في هذه الفترة.</div>
@@ -3492,6 +3601,7 @@ function DailyFinancialReport() {
   const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.manualIncome]);
   const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
   const byProvider = React.useMemo(() => finSessionsByProvider(dayEntries), [dayEntries]);
+  const meta = { fileBase: `تقرير-يومي-${day}`, titleAr: `التقرير اليومي — ${day}`, filters: [{ label: "اليوم", value: day }] };
 
   return (
     <div>
@@ -3515,16 +3625,17 @@ function DailyFinancialReport() {
       <ProviderCountCard
         rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي (اليوم)"
         empty="لا جلسات مسجلة في واردات هذا اليوم."
+        meta={meta} provider={provider}
       />
 
-      <FinSourceBreakdown from={day} to={day} />
+      <FinSourceBreakdown from={day} to={day} meta={meta} />
 
       <IncomeReportCard
-        from={day} to={day} provider={provider}
+        from={day} to={day} provider={provider} meta={meta}
       />
 
       <ExpensesReportCard
-        from={day} to={day}
+        from={day} to={day} meta={meta}
       />
     </div>
   );
@@ -3545,11 +3656,11 @@ function finYearOptions() {
 // Shared body for the monthly + yearly reports: income / expenses / net /
 // total-sessions stat cards, an optional per-month sessions bar chart, and a
 // per-provider session-count table with Excel export.
-function PeriodFinancialSummary({ from, to, provider, perMonth }) {
+function PeriodFinancialSummary({ from, to, provider, perMonth, meta }) {
   const entries    = finSessionEntries(from, to, provider);
   const income     = finIncomeInRange(from, to);
   const expenses   = finExpensesInRange(from, to);
-  const byProvider = finSessionsByProvider(finSessionEntries(from, to, "all"));
+  const byProvider = finSessionsByProvider(entries);
 
   let monthly = null;
   if (perMonth) {
@@ -3577,16 +3688,17 @@ function PeriodFinancialSummary({ from, to, provider, perMonth }) {
         </div>
       )}
 
-      <FinSourceBreakdown from={from} to={to} />
+      <FinSourceBreakdown from={from} to={to} meta={meta} />
 
       <ProviderCountCard
         rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي"
         empty="لا جلسات ضمن الفترة المحددة."
+        meta={meta} provider={provider}
       />
 
-      <IncomeReportCard from={from} to={to} provider={provider} />
+      <IncomeReportCard from={from} to={to} provider={provider} meta={meta} />
 
-      <ExpensesReportCard from={from} to={to} />
+      <ExpensesReportCard from={from} to={to} meta={meta} />
     </div>
   );
 }
@@ -3628,6 +3740,7 @@ function MonthlyFinancialReport() {
       </div>
       <PeriodFinancialSummary
         from={from} to={to} provider={provider} perMonth={false}
+        meta={{ fileBase: `تقرير-شهري-${year}-${mm}`, titleAr: `التقرير الشهري — ${AR_MONTHS[month - 1]} ${year}`, filters: [{ label: "الشهر", value: `${AR_MONTHS[month - 1]} ${year}` }] }}
       />
     </div>
   );
@@ -3660,6 +3773,7 @@ function YearlyFinancialReport() {
       </div>
       <PeriodFinancialSummary
         from={from} to={to} provider={provider} perMonth={true}
+        meta={{ fileBase: `تقرير-سنوي-${year}`, titleAr: `التقرير السنوي — ${year}`, filters: [{ label: "السنة", value: String(year) }] }}
       />
     </div>
   );
