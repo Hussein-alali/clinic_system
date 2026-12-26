@@ -340,8 +340,9 @@ function IncomeModal({ onClose, onSaved, income }){
     return () => { cancelled = true; clearTimeout(t); };
   }, [query, patient]);
 
-  // Toggling packages fills amount + session counts with the SUM of the
-  // selected packages (still editable after).
+  // Toggling packages fills the amount with the SUM of the selected packages
+  // (still editable). «عدد الجلسات» is never auto-filled: it is what the
+  // reports count for the provider, not the size of the package sold.
   function togglePackage(id) {
     const key = String(id);
     const has = packageIds.includes(key);
@@ -354,18 +355,11 @@ function IncomeModal({ onClose, onSaved, income }){
     const chosen = next.map(findPkg).filter(Boolean);
     const totalPrice = chosen.reduce((s, p) => s + (Number(p.price) || 0), 0);
     const totalSessions = sumSessions(next);
-    const prevTotalSessions = sumSessions(packageIds);  // before this toggle
 
     setPackageName(chosen.map(p => p.name).join(" + "));
     setPkgSessions(chosen.length ? String(totalSessions) : "");
     if (chosen.length) {
       setAmount(String(totalPrice));
-      // Keep عدد الجلسات in sync with the package total UNLESS the user
-      // has typed their own value (i.e. it no longer equals the previous
-      // auto-filled total).
-      if (sessionsCount === "" || sessionsCount === "0" || sessionsCount === String(prevTotalSessions)) {
-        setSessionsCount(String(totalSessions));
-      }
     }
   }
 
@@ -377,7 +371,10 @@ function IncomeModal({ onClose, onSaved, income }){
     ? ((patientDues(editing ? (income.income_id || income.id) : null).patients[String(pid)] || {}).remaining || 0)
     : 0;
   const remaining = Math.max(0, before + amt - paidN);
-  const canSave = !!patient && (amt > 0 || paidN > 0);
+  const doneCount = Math.max(0, Math.floor(Number(sessionsCount) || 0));
+  // A visit with no money (e.g. from a prepaid package) is still recordable.
+  const hasSomething = amt > 0 || paidN > 0 || doneCount > 0;
+  const canSave = !!patient && hasSomething;
   const savedSource = pid
     ? (((DATA.patients || []).find(p => (p.patient_id || p.id) === pid) || patient).source || "")
     : "";
@@ -391,7 +388,7 @@ function IncomeModal({ onClose, onSaved, income }){
 
   async function save(){
     if (!patient) { window.showToast && window.showToast("اختر المريض أولًا", "error"); return; }
-    if (!(amt > 0 || paidN > 0)) { window.showToast && window.showToast("أدخل مبلغًا صحيحًا", "error"); return; }
+    if (!hasSomething) { window.showToast && window.showToast("أدخل مبلغًا أو عدد جلسات", "error"); return; }
     const me = window.ME || {};
     const payload = {
       patient_id: patient.patient_id || patient.id,
@@ -399,12 +396,12 @@ function IncomeModal({ onClose, onSaved, income }){
       provider: provider || "—",
       session_number: sessionNo === "" ? null : Math.max(0, Math.floor(Number(sessionNo) || 0)),
       package_id: packageIds.length ? packageIds.join(",") : null,
-      package_name: packageName || (amt > 0 ? "" : "سداد مستحقات"),
+      package_name: packageName || (amt === 0 && paidN > 0 ? "سداد مستحقات" : ""),
       package_sessions: pkgSessions === "" ? null : Math.max(0, Math.floor(Number(pkgSessions) || 0)),
       amount: amt,
       paid: paidN,
-      sessions_count: sessionsCount === "" ? 0 : Math.max(0, Math.floor(Number(sessionsCount) || 0)),
-      item: packageName || (amt > 0 ? "دفعة" : "سداد مستحقات"),
+      sessions_count: doneCount,
+      item: packageName || (amt > 0 ? "دفعة" : paidN > 0 ? "سداد مستحقات" : "جلسة"),
       method, date,
     };
     setSaving(true);
@@ -517,7 +514,7 @@ function IncomeModal({ onClose, onSaved, income }){
             </div>
             {packageIds.length > 1 && (
               <div className="muted" style={{fontSize:11.5,marginTop:5}}>
-                تم اختيار {packageIds.length} باقات — المبلغ وعدد الجلسات = المجموع (قابل للتعديل).
+                تم اختيار {packageIds.length} باقات — المبلغ = المجموع (قابل للتعديل).
               </div>
             )}
           </Field>
@@ -526,7 +523,7 @@ function IncomeModal({ onClose, onSaved, income }){
           <Field label="المدفوع (ج.م)"><input className="input" type="number" min="0" placeholder="0" value={paid} onChange={e=>setPaid(e.target.value)}/></Field>
 
           <Field label="المتبقي على المريض (ج.م)"><input className="input mono" value={remaining.toLocaleString("en-US")} readOnly style={{background:"var(--ink-50)"}}/></Field>
-          <Field label="عدد الجلسات"><input className="input" type="number" min="0" placeholder="0" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)}/></Field>
+          <Field label="عدد الجلسات المنفذة" hint="هو اللي بينعد للطبيب / الأخصائي بالتقارير"><input className="input" type="number" min="0" placeholder="0" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)}/></Field>
 
           <Field label="طريقة الدفع">
             <select className="input" value={method} onChange={e=>setMethod(e.target.value)}>

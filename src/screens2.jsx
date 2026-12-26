@@ -2930,45 +2930,13 @@ const AR_MONTHS = ["يناير","فبراير","مارس","أبريل","مايو
 function finPatientIndex() {
   const m = {}; (DATA.patients || []).forEach(p => { m[p.id || p.patient_id] = p; }); return m;
 }
-// patient_id → the subscription that represents their package (latest active,
-// else latest of any status). Drives per-session package amount / paid / due.
-function finSubByPatient() {
-  const m = {};
-  (DATA.subscriptions || []).forEach(s => {
-    const pid = s.patient_id; if (!pid) return;
-    const cur = m[pid];
-    const sNew = String(s.created_at || s.updated_at || "");
-    const better =
-      !cur ? true
-      : (s.status === "active" && cur.status !== "active") ? true
-      : (s.status === "active") === (cur.status === "active")
-          ? sNew.localeCompare(String(cur.created_at || cur.updated_at || "")) >= 0
-          : false;
-    if (better) m[pid] = s;
-  });
-  return m;
-}
-// patient_id → payment method from their most recent invoice.
-function finMethodByPatient() {
-  const m = {};
-  (DATA.payments || []).slice()
-    .sort((a, b) => String(a.date || a.created_at || "").localeCompare(String(b.date || b.created_at || "")))
-    .forEach(v => { if (v.patient_id && v.method && v.method !== "—") m[v.patient_id] = v.method; });
-  return m;
-}
 // The provider who ran a session: the session's therapist, else the
 // patient's doctor. Used for the per-doctor session breakdown + filter.
-function finProviderOf(session, patientById) {
-  if (session.therapist && session.therapist !== "—") return session.therapist;
-  const p = patientById[session.patient_id];
-  if (p && p.dr && p.dr !== "—") return p.dr;
-  return "—";
-}
-// Distinct provider names seen on sessions, plus the roster — so the filter
+// Provider names used on income entries, plus the roster — so the filter
 // lists everyone who could appear.
-function finProviderList(patientById) {
+function finProviderList() {
   const set = new Set();
-  (DATA.sessions || []).forEach(s => { const n = finProviderOf(s, patientById); if (n && n !== "—") set.add(n); });
+  (DATA.manualIncome || []).forEach(e => { if (e.provider && e.provider !== "—") set.add(e.provider); });
   (DATA.therapists || []).forEach(t => { if (t.name) set.add(t.name); });
   (DATA.doctors || []).forEach(d => { if (d.name) set.add(d.name); });
   return Array.from(set).sort((a, b) => a.localeCompare(b, "ar"));
@@ -3037,14 +3005,6 @@ function finExpensesInRange(from, to) {
     .filter(e => reportInRange(e.date || e.created_at, from, to) && e.status !== "deleted")
     .reduce((s, e) => s + (Number(e.amount) || 0), 0);
 }
-// Sessions in [from,to], optionally narrowed to one provider.
-function finSessionsInRange(from, to, provider, patientById) {
-  return (DATA.sessions || []).filter(s => {
-    if (!reportInRange(s.date || s.created_at, from, to)) return false;
-    if (provider && provider !== "all" && finProviderOf(s, patientById) !== provider) return false;
-    return true;
-  });
-}
 // Columns for the per-session detail table — shared by the daily, monthly and
 // yearly reports so all three show identical financial data.
 function finSessionColumns() {
@@ -3063,29 +3023,6 @@ function finSessionColumns() {
 // Build the per-session detail rows (date, patient, provider, session #,
 // package amount / paid / due, payment method) for a date range. Shared by
 // all three financial tabs.
-function finSessionRows(from, to, provider, patientById, subByPatient, methodByPatient) {
-  return finSessionsInRange(from, to, provider, patientById).map(s => {
-    const p = patientById[s.patient_id] || {};
-    const sub = subByPatient[s.patient_id] || {};
-    const amount = Number(sub.price) || 0;
-    const paid = Number(sub.paid) || 0;
-    return {
-      id: s.id || s.session_id,
-      patient_id: s.patient_id,
-      subscription_id: sub.subscription_id || sub.id || null,
-      therapist_id: s.therapist_id || null,
-      date: String(s.date || s.created_at || "").slice(0, 10),
-      patient: s.patient || p.name || "—",
-      provider: finProviderOf(s, patientById),
-      session: s.session ?? s.session_number ?? 0,
-      package: sub.package_name || "—",
-      amount, paid, outstanding: Math.max(0, amount - paid),
-      method: methodByPatient[s.patient_id] || "—",
-    };
-  }).sort((a, b) =>
-    String(b.date).localeCompare(String(a.date)) || (Number(b.session) || 0) - (Number(a.session) || 0)
-  );
-}
 // Columns for the expenses table — date / item / method / by / amount.
 function finExpenseColumns() {
   return [
@@ -3351,9 +3288,18 @@ function SessionEditModal({ row, onClose, onSaved }) {
   );
 }
 // Per-provider session counts for a set of sessions → sorted rows.
-function finSessionsByProvider(sessions, patientById) {
+// Session counts in the reports come ONLY from «عدد الجلسات» typed into
+// «تسجيل الواردات». Treatment sessions (جلسات العلاج) are the patient's
+// clinical record and are never counted here.
+function finSessionEntries(from, to, provider) {
+  return finIncomeRows(from, to, provider).filter(r => r.sessionsCount > 0);
+}
+function finSessionTotal(entries) {
+  return entries.reduce((n, r) => n + r.sessionsCount, 0);
+}
+function finSessionsByProvider(entries) {
   const counts = {};
-  sessions.forEach(s => { const n = finProviderOf(s, patientById); counts[n] = (counts[n] || 0) + 1; });
+  entries.forEach(r => { counts[r.provider] = (counts[r.provider] || 0) + r.sessionsCount; });
   return Object.keys(counts).map(name => ({ id: name, provider: name, sessions: counts[name] }))
     .sort((a, b) => b.sessions - a.sessions);
 }
@@ -3540,19 +3486,12 @@ function DailyFinancialReport() {
   const [day, setDay] = React.useState(reportToday());
   const [provider, setProvider] = React.useState("all");
 
-  const patientById    = React.useMemo(finPatientIndex, [DATA.patients]);
-  const subByPatient   = React.useMemo(finSubByPatient, [DATA.subscriptions]);
-  const methodByPatient = React.useMemo(finMethodByPatient, [DATA.payments]);
-  const providers      = React.useMemo(() => finProviderList(patientById), [patientById, DATA.sessions, DATA.therapists, DATA.doctors]);
-
-  const daySessions = React.useMemo(
-    () => finSessionsInRange(day, day, provider, patientById),
-    [day, provider, patientById, DATA.sessions]
-  );
+  const providers  = React.useMemo(finProviderList, [DATA.manualIncome, DATA.therapists, DATA.doctors]);
+  const dayEntries = React.useMemo(() => finSessionEntries(day, day, provider), [day, provider, DATA.manualIncome]);
 
   const income   = React.useMemo(() => finIncomeInRange(day, day), [day, DATA.manualIncome]);
   const expenses = React.useMemo(() => finExpensesInRange(day, day), [day, DATA.expenses]);
-  const byProvider = React.useMemo(() => finSessionsByProvider(daySessions, patientById), [daySessions, patientById]);
+  const byProvider = React.useMemo(() => finSessionsByProvider(dayEntries), [dayEntries]);
 
   return (
     <div>
@@ -3567,7 +3506,7 @@ function DailyFinancialReport() {
       </div>
 
       <div className="grid-4" style={{ marginBottom: 18 }}>
-        <StatCard label="جلسات اليوم" value={daySessions.length.toLocaleString("en-US")} accent="#3A7FB5" icon={<I.Activity size={15} />} />
+        <StatCard label="جلسات اليوم" value={finSessionTotal(dayEntries).toLocaleString("en-US")} accent="#3A7FB5" icon={<I.Activity size={15} />} />
         <StatCard label="إجمالي الواردات" value={finFmtK(income)} accent="#3FA984" icon={<I.Dollar size={15} />} />
         <StatCard label="إجمالي المصروفات" value={finFmtK(expenses)} accent="#D49044" icon={<I.CreditCard size={15} />} />
         <StatCard label="صافي اليوم" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
@@ -3575,7 +3514,7 @@ function DailyFinancialReport() {
 
       <ProviderCountCard
         rows={byProvider} title="عدد الجلسات حسب الطبيب / الأخصائي (اليوم)"
-        empty="لا جلسات في هذا اليوم."
+        empty="لا جلسات مسجلة في واردات هذا اليوم."
       />
 
       <FinSourceBreakdown from={day} to={day} />
@@ -3595,7 +3534,7 @@ function DailyFinancialReport() {
 function finYearOptions() {
   const years = new Set();
   const push = (d) => { const y = parseInt(String(d || "").slice(0, 4), 10); if (y) years.add(y); };
-  (DATA.sessions || []).forEach(s => push(s.date || s.created_at));
+  (DATA.manualIncome || []).forEach(e => push(e.date || e.created_at));
   (DATA.paymentHistory || []).forEach(p => push(p.date || p.created_at));
   (DATA.payments || []).forEach(p => push(p.date || p.created_at));
   (DATA.expenses || []).forEach(e => push(e.date || e.created_at));
@@ -3606,29 +3545,18 @@ function finYearOptions() {
 // Shared body for the monthly + yearly reports: income / expenses / net /
 // total-sessions stat cards, an optional per-month sessions bar chart, and a
 // per-provider session-count table with Excel export.
-function PeriodFinancialSummary({ from, to, provider, patientById, perMonth }) {
-  const [page, setPage] = React.useState(1);
-  React.useEffect(() => { setPage(1); }, [from, to, provider]);
-
-  const subByPatient    = React.useMemo(finSubByPatient, [DATA.subscriptions]);
-  const methodByPatient = React.useMemo(finMethodByPatient, [DATA.payments]);
-
-  const sessions   = finSessionsInRange(from, to, provider, patientById);
+function PeriodFinancialSummary({ from, to, provider, perMonth }) {
+  const entries    = finSessionEntries(from, to, provider);
   const income     = finIncomeInRange(from, to);
   const expenses   = finExpensesInRange(from, to);
-  const byProvider = finSessionsByProvider(finSessionsInRange(from, to, "all", patientById), patientById);
-
-  const sessionRows    = React.useMemo(
-    () => finSessionRows(from, to, provider, patientById, subByPatient, methodByPatient),
-    [from, to, provider, patientById, subByPatient, methodByPatient, DATA.sessions]
-  );
+  const byProvider = finSessionsByProvider(finSessionEntries(from, to, "all"));
 
   let monthly = null;
   if (perMonth) {
     const counts = new Array(12).fill(0);
-    finSessionsInRange(from, to, provider, patientById).forEach(s => {
-      const m = parseInt(String(s.date || s.created_at || "").slice(5, 7), 10);
-      if (m >= 1 && m <= 12) counts[m - 1]++;
+    entries.forEach(r => {
+      const m = parseInt(r.date.slice(5, 7), 10);
+      if (m >= 1 && m <= 12) counts[m - 1] += r.sessionsCount;
     });
     monthly = counts.map((v, i) => ({ label: AR_MONTHS[i].slice(0, 3), v, color: "#7BBDE8" }));
   }
@@ -3639,7 +3567,7 @@ function PeriodFinancialSummary({ from, to, provider, patientById, perMonth }) {
         <StatCard label="إجمالي الواردات" value={finFmtK(income)} accent="#3FA984" icon={<I.Dollar size={15} />} />
         <StatCard label="إجمالي المصروفات" value={finFmtK(expenses)} accent="#D49044" icon={<I.CreditCard size={15} />} />
         <StatCard label="صافي الفترة" value={finFmtK(income - expenses)} accent="#7E6BD3" icon={<I.Chart size={15} />} />
-        <StatCard label="إجمالي الجلسات" value={sessions.length.toLocaleString("en-US")} accent="#3A7FB5" icon={<I.Activity size={15} />} />
+        <StatCard label="إجمالي الجلسات" value={finSessionTotal(entries).toLocaleString("en-US")} accent="#3A7FB5" icon={<I.Activity size={15} />} />
       </div>
 
       {perMonth && monthly && (
@@ -3671,9 +3599,8 @@ function MonthlyFinancialReport() {
   const [year, setYear] = React.useState(now.getFullYear());
   const [provider, setProvider] = React.useState("all");
 
-  const patientById = React.useMemo(finPatientIndex, [DATA.patients]);
-  const providers   = React.useMemo(() => finProviderList(patientById), [patientById, DATA.sessions, DATA.therapists, DATA.doctors]);
-  const years       = React.useMemo(finYearOptions, [DATA.sessions, DATA.paymentHistory, DATA.payments, DATA.expenses]);
+  const providers   = React.useMemo(finProviderList, [DATA.manualIncome, DATA.therapists, DATA.doctors]);
+  const years       = React.useMemo(finYearOptions, [DATA.manualIncome, DATA.paymentHistory, DATA.payments, DATA.expenses]);
 
   const mm = String(month).padStart(2, "0");
   const from = `${year}-${mm}-01`;
@@ -3700,7 +3627,7 @@ function MonthlyFinancialReport() {
         </div>
       </div>
       <PeriodFinancialSummary
-        from={from} to={to} provider={provider} patientById={patientById} perMonth={false}
+        from={from} to={to} provider={provider} perMonth={false}
       />
     </div>
   );
@@ -3713,9 +3640,8 @@ function YearlyFinancialReport() {
   const [year, setYear] = React.useState(now.getFullYear());
   const [provider, setProvider] = React.useState("all");
 
-  const patientById = React.useMemo(finPatientIndex, [DATA.patients]);
-  const providers   = React.useMemo(() => finProviderList(patientById), [patientById, DATA.sessions, DATA.therapists, DATA.doctors]);
-  const years       = React.useMemo(finYearOptions, [DATA.sessions, DATA.paymentHistory, DATA.payments, DATA.expenses]);
+  const providers   = React.useMemo(finProviderList, [DATA.manualIncome, DATA.therapists, DATA.doctors]);
+  const years       = React.useMemo(finYearOptions, [DATA.manualIncome, DATA.paymentHistory, DATA.payments, DATA.expenses]);
 
   const from = `${year}-01-01`, to = `${year}-12-31`;
 
@@ -3733,7 +3659,7 @@ function YearlyFinancialReport() {
         </div>
       </div>
       <PeriodFinancialSummary
-        from={from} to={to} provider={provider} patientById={patientById} perMonth={true}
+        from={from} to={to} provider={provider} perMonth={true}
       />
     </div>
   );
