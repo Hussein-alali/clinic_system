@@ -2156,9 +2156,16 @@ function PatientAdd({ onCancel, onSave }) {
     return null;
   }
 
+  // A second click while the save is still running would create a second
+  // subscription, invoice and payment for the same patient.
+  const savingRef = React.useRef(false);
+  const [saving, setSaving] = React.useState(false);
+
   async function persist() {
     const err = validate(0) || validate(1);
     if (err) { if (window.showToast) window.showToast(err, "error"); return; }
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true);
     try {
       const doctorRow    = form.doctor_id    ? (DATA.doctors    || []).find(d => d.id === form.doctor_id) : null;
       const therapistRow = form.therapist_id ? (DATA.therapists || []).find(t => t.id === form.therapist_id) : null;
@@ -2276,7 +2283,7 @@ function PatientAdd({ onCancel, onSave }) {
     } catch (e) {
       console.warn("create patient failed", e);
       if (window.showToast) window.showToast("تعذّر الحفظ", "error");
-    }
+    } finally { savingRef.current = false; setSaving(false); }
   }
 
   function next() {
@@ -2328,7 +2335,7 @@ function PatientAdd({ onCancel, onSave }) {
           {step<steps.length-1 ? (
             <button className="btn btn-blue" onClick={next}>متابعة <I.ArrowRight size={13}/></button>
           ) : (
-            <button className="btn btn-blue" onClick={persist}><I.Check size={13}/> إنشاء مريض</button>
+            <button className="btn btn-blue" onClick={persist} disabled={saving}><I.Check size={13}/> {saving ? "جارٍ الحفظ…" : "إنشاء مريض"}</button>
           )}
         </div>
       </div>

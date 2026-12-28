@@ -186,15 +186,35 @@ function TreatmentPlanDetail({ plan, onBack, canDelete, onDelete }) {
 // localStorage so reopening the form restores the last session.
 // ═══════════════════════════════════════════════════════════════════
 const PHYSIO_MODALITIES = [
-  "TENS / FS / IF",
-  "H.P / ICE",
-  "Dry / Wet Cupping",
-  "Chirogum",
+  "TENS",
+  "FS",
+  "IF",
+  "H.P",
+  "ICE",
+  "Dry Cupping",
+  "Wet Cupping",
+  "Short wave",
+  "Chirogun",
   "Dry Needling",
   "Electro Needling",
   "Massage Gun",
   "Laser",
+  "Vacuum",
+  "CPM ankle",
+  "CPM knee",
+  "Tilting Table",
+  "Pneumatic compression",
 ];
+
+// Bring a saved snapshot up to the current list: Short wave used to sit under
+// Traction and Chirogun was misspelled. Old combined entries (e.g. "H.P / ICE")
+// are kept as they are, since which of the two was used is unknown.
+function physioUpgrade(data) {
+  const d = { ...data, modalities: { ...(data.modalities || {}) } };
+  if (d.shortWave) { d.modalities["Short wave"] = true; d.shortWave = false; }
+  if (d.modalities.Chirogum) { delete d.modalities.Chirogum; d.modalities.Chirogun = true; }
+  return d;
+}
 
 const PHYSIO_EMPTY = {
   diagnosis: "",
@@ -343,7 +363,7 @@ function PhysioSessionForm({ onBack, initialPatientId }) {
         if (patientId && window.PhysioSessions) {
           const latest = await window.PhysioSessions.latest(patientId);
           if (alive && latest && latest.data) {
-            const loaded = { ...PHYSIO_EMPTY, ...latest.data };
+            const loaded = physioUpgrade({ ...PHYSIO_EMPTY, ...latest.data });
             setForm(loaded);
             // Mark this exact snapshot as already saved, so pressing «حفظ»
             // without changes won't create a duplicate history row.
@@ -355,7 +375,7 @@ function PhysioSessionForm({ onBack, initialPatientId }) {
       } catch (e) { console.warn("load physio from DB failed", e); }
       try {
         const raw = localStorage.getItem(physioStoreKey(patientId));
-        if (raw && alive) { setForm({ ...PHYSIO_EMPTY, ...JSON.parse(raw) }); return; }
+        if (raw && alive) { setForm(physioUpgrade({ ...PHYSIO_EMPTY, ...JSON.parse(raw) })); return; }
       } catch (_) {}
       if (alive) setForm(PHYSIO_EMPTY);
     })();
@@ -410,7 +430,7 @@ function PhysioSessionForm({ onBack, initialPatientId }) {
   // Load a past diagnosis from history back into the form (read/continue).
   function openHistoryEntry(entry) {
     if (!entry || !entry.data) return;
-    setForm({ ...PHYSIO_EMPTY, ...entry.data });
+    setForm(physioUpgrade({ ...PHYSIO_EMPTY, ...entry.data }));
     if (entry.therapist_id) setTherapistId(entry.therapist_id);
     window.showToast && window.showToast("تم فتح تشخيص سابق", "success");
   }
@@ -478,10 +498,6 @@ function PhysioSessionForm({ onBack, initialPatientId }) {
           {tractionRow("cervical", "Cervical", ["supine", "sitting"])}
           {tractionRow("thll",     "TH, LL",   ["unilat", "Bilat"])}
           {tractionRow("thpl",     "TH, PL",   ["flat",   "90/90"])}
-          <PhysioLabelRow label={
-            <PhysioChk checked={form.shortWave}
-              onChange={v => update({shortWave:v})}>Short wave</PhysioChk>
-          } control={null}/>
           <div style={{marginTop:10}}>
             <div className="label" style={{color:"var(--ink-900)", textAlign:"right"}}>Traction notes</div>
             <PhysioTA value={form.tractionNotes} onChange={e=>update({tractionNotes:e.target.value})}/>
@@ -491,7 +507,7 @@ function PhysioSessionForm({ onBack, initialPatientId }) {
         {/* 4. Modalities */}
         <PhysioCard title="Modalities">
           <div style={{display:"flex", flexDirection:"column", gap:4}}>
-            {PHYSIO_MODALITIES.map(name => (
+            {[...PHYSIO_MODALITIES, ...Object.keys(form.modalities).filter(k => !PHYSIO_MODALITIES.includes(k))].map(name => (
               <PhysioLabelRow key={name} label={
                 <PhysioChk checked={!!form.modalities[name]}
                   onChange={()=>toggleModality(name)}>{name}</PhysioChk>
@@ -1648,10 +1664,14 @@ function NewInvoiceModal({ onClose }) {
   const [due, setDue] = React.useState(dueDefault);
   const [method, setMethod] = React.useState("نقدي");
   const subtotal = items.reduce((s,i)=>s+i.qty*i.price,0);
+  const creatingRef = React.useRef(false);
+  const [creating, setCreating] = React.useState(false);
 
   async function create() {
     if (!patientId) { if (window.showToast) window.showToast("اختر مريضًا", "error"); return; }
     if (subtotal <= 0) { if (window.showToast) window.showToast("أضف بندًا واحدًا على الأقل", "error"); return; }
+    if (creatingRef.current) return;
+    creatingRef.current = true; setCreating(true);
     try {
       const invoiceId = "INV-" + Date.now();
       const row = {
@@ -1672,7 +1692,7 @@ function NewInvoiceModal({ onClose }) {
     } catch (e) {
       console.warn("create invoice failed", e);
       if (window.showToast) window.showToast("تعذّر إنشاء الفاتورة", "error");
-    }
+    } finally { creatingRef.current = false; setCreating(false); }
   }
 
   return (
@@ -1680,7 +1700,7 @@ function NewInvoiceModal({ onClose }) {
       footer={<>
         <button className="btn btn-secondary" onClick={onClose}>إلغاء</button>
         <button className="btn btn-secondary" onClick={()=>{ if (window.showToast) window.showToast("تم حفظ المسودة","success"); onClose(); }}>حفظ المسودة</button>
-        <button className="btn btn-blue" onClick={create}><I.Check size={13}/> إنشاء الفاتورة</button>
+        <button className="btn btn-blue" onClick={create} disabled={creating}><I.Check size={13}/> إنشاء الفاتورة</button>
       </>}>
       <div className="rgrid c-sm" style={{"--gtc":"1fr 1fr",gap:14,marginBottom:14}}>
         <Field label="مريض" required>
